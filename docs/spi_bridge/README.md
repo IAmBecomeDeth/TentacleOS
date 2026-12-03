@@ -324,7 +324,7 @@ alone; `op` selects the operation within it.
 | `SPI_CAT_AUDIO`   | `0x0A` | P4-native audio (handled locally by `host_link_audio`, never relayed) |
 | `SPI_CAT_LED`      | `0x0B` | P4-native status LED (handled locally by `host_link_led`, never relayed) |
 | `SPI_CAT_ETHERNET` | `0x15` | USB Ethernet uplink (`ethernet_router` / `ethernet_share`) |
-| `SPI_CAT_NETDIAG`  | `0x16` | Network diagnostics (P4 `spi_netdiag.c`; C5 `net_diag` dispatcher pending) |
+| `SPI_CAT_NETDIAG`  | `0x16` | Network diagnostics (P4 `spi_netdiag.c`; C5 `netdiag_dispatcher.c` + `Service/net_diag`, see [`docs/net_diag/README.md`](../net_diag/README.md)) |
 | `SPI_CAT_SESSION`  | `0xFF` | inline session handlers |
 
 In C, the `SPI_ID_*` constants stay single named values (e.g.
@@ -904,9 +904,9 @@ commands; `FRAME` is a device→app STREAM.
 
 ### Network Diagnostics (`0x16`)
 
-Job-polling RPC contract (`spi_netdiag.c` on P4, `tools/usb_ethernet/test_spi_netdiag.py`
-host-mock test). C5 `net_diag` dispatcher implementation is deferred to the `net_diag`
-milestone and currently returns `SPI_STATUS_UNSUPPORTED` on C5.
+Job-polling RPC contract (`spi_netdiag.c` on P4, `netdiag_dispatcher.c` + `Service/net_diag`
+on C5; see [`docs/net_diag/README.md`](../net_diag/README.md),
+`tools/usb_ethernet/test_spi_netdiag.py`, and `tools/net_diag/test_net_diag_dispatcher.py`).
 
 | Command | Op | `spi_id_t` |
 |---------|----|------------|
@@ -1291,7 +1291,7 @@ selects the operation within it. Together they pack into `spi_id_t` via
 - `0x05`: MeshCore phone bridge.
 - `0x06`: Companion host-link BLE relay (routed to `bt_dispatcher`).
 - `0x15`: USB Ethernet uplink (`ethernet_router`).
-- `0x16`: Network diagnostics (`SPI_CAT_NETDIAG`; C5 `net_diag` dispatcher pending).
+- `0x16`: Network diagnostics (`SPI_CAT_NETDIAG`; routed to `netdiag_dispatcher.c` + `Service/net_diag`, see [`docs/net_diag/README.md`](../net_diag/README.md)).
 - `0xFF`: Session lifecycle (heartbeat, lost, stop).
 
 `SPI_ID_SYSTEM_LOG` (`0x0007`) is a C5→P4 stream that forwards this chip's log

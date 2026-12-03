@@ -80,6 +80,7 @@ below; in-tree READMEs point to it.
 | `lvgl` | [README.md](lvgl/README.md)  |
 | `mqtt` | [README.md](mqtt/README.md) - C5 MQTT transport and Meshtastic UI integration |
 | `muse` | [README.md](muse/README.md) - P4 PTT and C5 pairing/runtime integration |
+| `net_diag` | [README.md](net_diag/README.md) - C5 real client-side IPv4 network diagnostics service |
 | `nfc` | [README.md](nfc/README.md) - NFC read/write application |
 | `ota` | [README.md](ota/README.md)  |
 | `pc_monitor` | [README.md](pc_monitor/README.md) - computer telemetry |

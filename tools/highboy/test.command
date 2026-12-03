@@ -16,6 +16,7 @@
 
 # Public-source host tests only; no device or account access.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 test_failures=0
 run_test() {
@@ -63,6 +64,10 @@ run_test python3 "$repo/tools/usb_ethernet/test_ethernet_client_mode.py"
 run_test python3 "$repo/tools/usb_ethernet/test_ethernet_share_client.py"
 run_test python3 "$repo/tools/usb_ethernet/test_wifi_eth_coexistence.py"
 run_test python3 "$repo/tools/usb_ethernet/test_spi_netdiag.py"
+run_test python3 "$repo/tools/net_diag/test_net_diag_proto.py"
+run_test python3 "$repo/tools/net_diag/test_net_diag_dns.py"
+run_test python3 "$repo/tools/net_diag/test_net_diag_pmtu.py"
+run_test python3 "$repo/tools/net_diag/test_net_diag_dispatcher.py"
 run_test python3 "$repo/tools/spi_transport/test_recovery.py"
 run_test python3 "$repo/tools/spi_transport/test_supervisor.py"
 run_test python3 "$repo/tools/spi_transport/test_config_cache.py"
@@ -90,6 +95,7 @@ run_test python3 "$repo/tools/app_sdk/test_signed_bundle.py"
 run_test python3 "$repo/tools/app_sdk/test_build.py"
 run_test python3 "$repo/tools/app_sdk/test_rf_api.py"
 run_test python3 "$repo/tools/app_sdk/test_radio_view.py"
+run_test python3 "$repo/tools/app_sdk/test_netdiag_api.py"
 run_test python3 "$repo/tools/lora_nodes/test_nodes.py"
 run_test python3 "$repo/tools/frequency_analyzer/test_frequency.py"
 run_test python3 "$repo/tools/frequency_analyzer/test_waterfall.py"
