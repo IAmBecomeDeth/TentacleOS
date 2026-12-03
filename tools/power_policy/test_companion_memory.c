@@ -50,6 +50,7 @@ static int spi_slave_driver_init(void){driver_starts++;return driver_fail?-3:ESP
 static void hb_muse_c5_service_register(void){}
 static int session_manager_init(void){return ESP_OK;}
 static int wifi_quick_scan_init(void){return ESP_OK;}
+static int net_diag_init(void){return ESP_OK;}
 static void bridge_task(void *arg){(void)arg;}
 static int xTaskCreatePinnedToCore(void (*task)(void *),const char *name,unsigned stack,void *arg,int priority,void *out,int core) {
  assert(task==bridge_task && name && stack && !arg && !out && priority==10 && core==0);task_starts++;return !task_fail;

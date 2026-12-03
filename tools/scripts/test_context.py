@@ -38,6 +38,7 @@ typedef int esp_err_t;
         (directory / 'esp_log.h').write_text('#define ESP_LOGI(tag, ...) ((void)(tag))\n')
         (directory / 'esp_console.h').write_text('static inline int esp_console_cmd_deregister(const char *name) { (void)name; return 0; }\n')
         (directory / 'host_link_dispatch.h').write_text('static inline int host_link_unregister(unsigned char category, unsigned char op) { (void)category; (void)op; return 0; }\n')
+        (directory / 'tos_api_netdiag.h').write_text('#pragma once\nvoid tos_api_netdiag_cancel_owner(void *task);\n')
         (directory / 'freertos/FreeRTOS.h').write_text('''#pragma once
 #include <pthread.h>
 typedef pthread_mutex_t portMUX_TYPE;
@@ -54,10 +55,11 @@ typedef pthread_mutex_t portMUX_TYPE;
 _Thread_local void *g_test_task;
 static atomic_uint s_ready;
 static atomic_uint s_cancels;
-static atomic_uint s_nfc_cancels,s_lora_cancels;
+static atomic_uint s_nfc_cancels,s_lora_cancels,s_netdiag_cancels;
 void tos_api_subghz_cancel_owner(void *task) { assert(task!=NULL);atomic_fetch_add(&s_cancels,1); }
 void tos_api_nfc_session_cancel_owner(void *task) { assert(task!=NULL);atomic_fetch_add(&s_nfc_cancels,1); }
 void tos_api_lora_cancel_owner(void *task) { assert(task!=NULL);atomic_fetch_add(&s_lora_cancels,1); }
+void tos_api_netdiag_cancel_owner(void *task) { assert(task!=NULL);atomic_fetch_add(&s_netdiag_cancels,1); }
 static atomic_bool s_exit;
 static atomic_bool s_lost;
 static void mark_lost(void *ctx, bool is_lost) { assert(ctx==(void *)1); atomic_store(&s_lost,is_lost); }
@@ -95,7 +97,7 @@ int main(void) {
   tos_app_ctx_unbind(g_test_task);
   assert(tos_app_cap_check(1));
   assert(tos_app_ctx_bind(NULL,&context)==ESP_ERR_INVALID_ARG);
-  assert(atomic_load(&s_cancels)==19 && atomic_load(&s_nfc_cancels)==19 && atomic_load(&s_lora_cancels)==19);
+  assert(atomic_load(&s_cancels)==19 && atomic_load(&s_nfc_cancels)==19 && atomic_load(&s_lora_cancels)==19 && atomic_load(&s_netdiag_cancels)==19);
   return 0;
 }
 ''')
