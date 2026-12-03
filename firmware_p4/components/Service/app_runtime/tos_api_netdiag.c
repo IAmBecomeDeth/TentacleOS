@@ -35,6 +35,7 @@
 #define NETDIAG_IDLE_RECHECK_MS 10u
 #define NETDIAG_POLL_MS         50u
 #define NETDIAG_PMTU_MAX_STEPS  16u
+#define NETDIAG_PING_MAX_SIZE   1472u
 #define NETDIAG_US_PER_MS       INT64_C(1000)
 
 static const char *TAG = "TOS_API_NETDIAG";
@@ -428,7 +429,7 @@ static esp_err_t nd_ping(const tos_netdiag_ping_cfg_t *cfg, tos_netdiag_ping_res
     return ESP_ERR_INVALID_ARG;
   }
   if (cfg->iface >= TOS_NETDIAG_IF_COUNT || cfg->count == 0 || cfg->target_ip == 0 ||
-      cfg->timeout_ms == 0) {
+      cfg->size > NETDIAG_PING_MAX_SIZE || cfg->timeout_ms == 0) {
     return ESP_ERR_INVALID_ARG;
   }
 

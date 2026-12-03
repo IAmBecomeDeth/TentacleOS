@@ -28,6 +28,7 @@
 
 #define SPI_NETDIAG_POLL_MS        50u
 #define SPI_NETDIAG_PMTU_MAX_STEPS 16u
+#define SPI_NETDIAG_PING_MAX_SIZE  1472u
 #define SPI_NETDIAG_US_PER_MS      INT64_C(1000)
 
 static const char *TAG = "SPI_NETDIAG";
@@ -149,7 +150,7 @@ esp_err_t spi_netdiag_ping(const spi_netdiag_ping_req_t *req,
   }
   memset(out_res, 0, sizeof(*out_res));
   if (req->if_id >= SPI_NETDIAG_IF_COUNT || req->count == 0 || req->reserved != 0 ||
-      req->target_ip == 0 || req->timeout_ms == 0) {
+      req->target_ip == 0 || req->size > SPI_NETDIAG_PING_MAX_SIZE || req->timeout_ms == 0) {
     return ESP_ERR_INVALID_ARG;
   }
 
