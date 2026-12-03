@@ -155,6 +155,7 @@ typedef enum {
   SPI_CAT_RFID = 0x13,     // P4-local companion LF RFID capture
   SPI_CAT_MQTT = 0x14,     // C5-owned on-demand MQTT network bridge
   SPI_CAT_ETHERNET = 0x15, // USB Ethernet uplink carried by the P4
+  SPI_CAT_NETDIAG = 0x16,  // Network diagnostics (Wi-Fi STA & USB Ethernet)
   SPI_CAT_SESSION = 0xFF
 } spi_cat_t;
 
@@ -178,6 +179,14 @@ typedef enum {
   SPI_ID_ETHERNET_TX = SPI_CMD(SPI_CAT_ETHERNET, 0x05),
   SPI_ID_ETHERNET_CAPABILITIES = SPI_CMD(SPI_CAT_ETHERNET, 0x06),
   SPI_ID_ETHERNET_EXCHANGE = SPI_CMD(SPI_CAT_ETHERNET, 0x07),
+  // Network diagnostics (C5-executed over Wi-Fi STA or USB Ethernet netif)
+  SPI_ID_NETDIAG_GET_IF_INFO = SPI_CMD(SPI_CAT_NETDIAG, 0x01),
+  SPI_ID_NETDIAG_PING = SPI_CMD(SPI_CAT_NETDIAG, 0x02),
+  SPI_ID_NETDIAG_TRACE_HOPS = SPI_CMD(SPI_CAT_NETDIAG, 0x03),
+  SPI_ID_NETDIAG_DNS_QUERY = SPI_CMD(SPI_CAT_NETDIAG, 0x04),
+  SPI_ID_NETDIAG_PMTU_PROBE = SPI_CMD(SPI_CAT_NETDIAG, 0x05),
+  SPI_ID_NETDIAG_STATUS = SPI_CMD(SPI_CAT_NETDIAG, 0x06),
+  SPI_ID_NETDIAG_CANCEL = SPI_CMD(SPI_CAT_NETDIAG, 0x07),
   SPI_ID_MQTT_CONFIG = SPI_CMD(SPI_CAT_MQTT, 0x01),
   SPI_ID_MQTT_START = SPI_CMD(SPI_CAT_MQTT, 0x02),
   SPI_ID_MQTT_STOP = SPI_CMD(SPI_CAT_MQTT, 0x03),
@@ -816,10 +825,21 @@ static inline void spi_header_set_cmd(spi_header_t *h, uint16_t cmd) {
 #define SPI_ETHERNET_STATE_DHCP        1
 #define SPI_ETHERNET_STATE_SHARING     2
 #define SPI_ETHERNET_STATE_ERROR       3
+#define SPI_ETHERNET_STATE_CLIENT      4
+
+typedef enum {
+  SPI_ETHERNET_MODE_HOTSPOT = 0,
+  SPI_ETHERNET_MODE_CLIENT = 1,
+  SPI_ETHERNET_MODE_COUNT
+} spi_ethernet_mode_t;
+
+#define SPI_ETHERNET_START_V1_SIZE  (sizeof(uint32_t) + SPI_ETHERNET_MAC_SIZE)
+#define SPI_ETHERNET_STATUS_V1_SIZE 58u
 
 typedef struct __attribute__((packed)) {
   uint32_t token;
   uint8_t mac[SPI_ETHERNET_MAC_SIZE];
+  uint8_t mode; // spi_ethernet_mode_t (0 = hotspot default for zero-init callers)
 } spi_ethernet_start_t;
 typedef struct __attribute__((packed)) {
   uint32_t token;
@@ -834,6 +854,13 @@ typedef struct __attribute__((packed)) {
   uint32_t ip, mask, gateway;
   uint32_t dropped;
   char ssid[SPI_ETHERNET_SSID_SIZE];
+  uint8_t mode;
+  uint8_t link_up;
+  uint8_t dhcp_bound;
+  uint8_t has_dns;
+  uint32_t dns1;
+  uint32_t dns2;
+  uint8_t mac[SPI_ETHERNET_MAC_SIZE];
 } spi_ethernet_status_t;
 
 // Frame integrity (CRC-16/CCITT via the ROM implementation). The CRC covers the
@@ -1440,6 +1467,176 @@ typedef struct {
   uint8_t ble_subscribed;
   uint8_t reserved[2];
 } __attribute__((packed)) spi_host_status_t;
+
+// Network diagnostics (SPI_CAT_NETDIAG = 0x16)
+#define SPI_NETDIAG_MAX_HOPS      8
+#define SPI_NETDIAG_DOMAIN_MAX    64
+#define SPI_NETDIAG_DNS_ADDRS_MAX 4
+
+typedef enum {
+  SPI_NETDIAG_IF_WIFI_STA = 0,
+  SPI_NETDIAG_IF_USB_ETH = 1,
+  SPI_NETDIAG_IF_COUNT
+} spi_netdiag_if_t;
+
+typedef enum {
+  SPI_NETDIAG_DHCP_STOPPED = 0,
+  SPI_NETDIAG_DHCP_DISCOVERING = 1,
+  SPI_NETDIAG_DHCP_BOUND = 2,
+  SPI_NETDIAG_DHCP_STATE_COUNT
+} spi_netdiag_dhcp_state_t;
+
+typedef enum {
+  SPI_NETDIAG_JOB_IDLE = 0,
+  SPI_NETDIAG_JOB_RUNNING = 1,
+  SPI_NETDIAG_JOB_DONE = 2,
+  SPI_NETDIAG_JOB_CANCELLED = 3,
+  SPI_NETDIAG_JOB_ERROR = 4,
+  SPI_NETDIAG_JOB_STATE_COUNT
+} spi_netdiag_job_state_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+} spi_netdiag_if_req_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+  uint8_t link_up;
+  uint8_t netif_up;
+  uint8_t dhcp_state;
+  uint8_t has_dns;
+  uint8_t mac[SPI_ETHERNET_MAC_SIZE];
+  uint32_t ip;
+  uint32_t netmask;
+  uint32_t gw;
+  uint32_t dns1;
+  uint32_t dns2;
+  uint16_t mtu;
+} spi_netdiag_if_info_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+  uint8_t count;
+  uint8_t ttl;
+  uint8_t reserved;
+  uint32_t target_ip;
+  uint16_t size;
+  uint16_t timeout_ms;
+} spi_netdiag_ping_req_t;
+
+typedef struct __attribute__((packed)) {
+  int32_t status;
+  uint16_t sent;
+  uint16_t received;
+  uint32_t rtt_min_us;
+  uint32_t rtt_avg_us;
+  uint32_t rtt_max_us;
+  uint32_t last_responder_ip;
+  uint8_t icmp_type;
+  uint8_t icmp_code;
+  uint8_t reserved[2];
+} spi_netdiag_ping_res_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+  uint8_t max_hops;
+  uint16_t timeout_ms;
+  uint32_t target_ip;
+} spi_netdiag_trace_req_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t hop_ttl;
+  uint8_t reached;
+  uint8_t is_private;
+  uint8_t icmp_type;
+  uint32_t responder_ip;
+  uint32_t rtt_us;
+} spi_netdiag_hop_t;
+
+typedef struct __attribute__((packed)) {
+  int32_t status;
+  uint8_t hop_count;
+  uint8_t target_reached;
+  uint8_t reserved[2];
+  spi_netdiag_hop_t hops[SPI_NETDIAG_MAX_HOPS];
+} spi_netdiag_trace_res_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+  uint8_t reserved;
+  uint16_t timeout_ms;
+  uint32_t dns_server_ip;
+  char domain[SPI_NETDIAG_DOMAIN_MAX];
+} spi_netdiag_dns_req_t;
+
+typedef struct __attribute__((packed)) {
+  int32_t status;
+  uint8_t rcode;
+  uint8_t addr_count;
+  uint8_t reserved[2];
+  uint32_t rtt_us;
+  uint32_t addrs[SPI_NETDIAG_DNS_ADDRS_MAX];
+} spi_netdiag_dns_res_t;
+
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+  uint8_t reserved;
+  uint16_t min_mtu;
+  uint16_t max_mtu;
+  uint16_t timeout_ms;
+  uint32_t target_ip;
+} spi_netdiag_pmtu_req_t;
+
+typedef struct __attribute__((packed)) {
+  int32_t status;
+  uint16_t pmtu;
+  uint16_t if_mtu;
+  uint16_t frag_needed_mtu;
+  uint16_t probes_sent;
+} spi_netdiag_pmtu_res_t;
+
+typedef struct __attribute__((packed)) {
+  uint32_t job_id;
+} spi_netdiag_job_req_t;
+
+typedef struct __attribute__((packed)) {
+  uint32_t job_id;
+  uint16_t cmd;
+  uint8_t state;
+  uint8_t reserved;
+  int32_t error;
+  union __attribute__((packed)) {
+    spi_netdiag_ping_res_t ping;
+    spi_netdiag_trace_res_t trace;
+    spi_netdiag_dns_res_t dns;
+    spi_netdiag_pmtu_res_t pmtu;
+  } result;
+} spi_netdiag_status_t;
+
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
+_Static_assert(sizeof(spi_ethernet_start_t) == 11, "spi_ethernet_start_t size");
+_Static_assert(sizeof(spi_ethernet_status_t) == 76, "spi_ethernet_status_t size");
+_Static_assert(sizeof(spi_ethernet_status_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE),
+               "spi_ethernet_status_t exceeds SPI response payload");
+_Static_assert(sizeof(spi_netdiag_if_req_t) <= SPI_MAX_PAYLOAD,
+               "spi_netdiag_if_req_t exceeds SPI payload");
+_Static_assert(sizeof(spi_netdiag_if_info_t) == 33, "spi_netdiag_if_info_t size");
+_Static_assert(sizeof(spi_netdiag_if_info_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE),
+               "spi_netdiag_if_info_t exceeds SPI response payload");
+_Static_assert(sizeof(spi_netdiag_ping_req_t) <= SPI_MAX_PAYLOAD,
+               "spi_netdiag_ping_req_t exceeds SPI payload");
+_Static_assert(sizeof(spi_netdiag_trace_req_t) <= SPI_MAX_PAYLOAD,
+               "spi_netdiag_trace_req_t exceeds SPI payload");
+_Static_assert(sizeof(spi_netdiag_dns_req_t) <= SPI_MAX_PAYLOAD,
+               "spi_netdiag_dns_req_t exceeds SPI payload");
+_Static_assert(sizeof(spi_netdiag_pmtu_req_t) <= SPI_MAX_PAYLOAD,
+               "spi_netdiag_pmtu_req_t exceeds SPI payload");
+_Static_assert(sizeof(spi_netdiag_job_req_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE),
+               "spi_netdiag_job_req_t exceeds SPI response payload");
+_Static_assert(sizeof(spi_netdiag_status_t) == 116, "spi_netdiag_status_t size");
+_Static_assert(sizeof(spi_netdiag_status_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE),
+               "spi_netdiag_status_t exceeds SPI response payload");
+#endif
 
 #ifdef __cplusplus
 }

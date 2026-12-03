@@ -889,7 +889,7 @@ void wifi_service_promiscuous_stop(void) {
 }
 
 bool wifi_service_is_busy(void) {
-  return s_promiscuous_active || ethernet_router_is_active();
+  return s_promiscuous_active || ethernet_router_is_hotspot_active();
 }
 
 void wifi_service_set_power_save(bool deep) {

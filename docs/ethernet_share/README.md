@@ -111,9 +111,11 @@ identifies packet exchange as Packet forwarding and USB sends separately.
 `test_forwarding.py` covers control retry/stop and timeout bounds.
 `test_packet_exchange.py` exercises the production P4 exchange and C5 queue
 handler with host mocks, including duplex congestion, stale tokens, malformed
-replies, timeouts and lock release. Both live in `tools/usb_ethernet/` and run
-with address/undefined-behavior sanitizers. These do not establish throughput
-or electrical reliability on hardware.
+replies, timeouts and lock release. `test_ethernet_share_client.py` exercises
+client mode, hotspot Wi-Fi rejection, link-drop L3 clearing and error fallback
+with host mocks. All live in `tools/usb_ethernet/` and run with
+address/undefined-behavior sanitizers. These do not establish throughput or
+electrical reliability on hardware.
 
 Teardown requests C5 stop, disables VBUS, removes USB tasks, restores the UART
 mux and sink role, then frees buffers and releases the no-sleep/PHY leases.
@@ -220,5 +222,14 @@ TX fragment commands with one exchange. Both applications must be rebuilt and
 flashed; partition tables and SD assets do not change. Throughput and stability
 at this clock still require hardware validation; USB gigabit branding is not a
 throughput promise for this device.
+
+`ethernet_share_start_client()` runs the same USB host/NCM/SPI pipeline in
+`ETHERNET_SHARE_MODE_CLIENT` for diagnostics without starting SoftAP/NAPT: it
+skips the Wi-Fi-off check and `ETHERNET_SHARE_STAGE_PRESET` hotspot preset,
+sends `SPI_ETHERNET_MODE_CLIENT` in `SPI_ID_ETHERNET_START`, reaches
+`ETHERNET_SHARE_ONLINE` on `SPI_ETHERNET_STATE_CLIENT`, and clears L3 fields on
+link drop. `ethernet_share_snapshot_t` exposes `mode`, `link_up`, `dhcp_bound`,
+`has_dns`, `dns1`, `dns2` and `mac`, with fallback to `58`-byte v1 STATUS
+replies.
 
 See [USB driver](../usb_ethernet/README.md) and [C5 router](../ethernet_router/README.md).

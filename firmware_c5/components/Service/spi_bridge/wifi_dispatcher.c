@@ -455,6 +455,8 @@ static int clamp_max_results(uint16_t requested) {
   return requested;
 }
 
+static bool allows_ethernet_coexistence(spi_id_t id);
+
 spi_status_t wifi_dispatcher_execute(spi_id_t id,
                                      const uint8_t *payload,
                                      uint8_t len,
@@ -462,7 +464,7 @@ spi_status_t wifi_dispatcher_execute(spi_id_t id,
                                      uint8_t *out_resp_len) {
   (void)TAG;
   *out_resp_len = 0;
-  if (ethernet_router_is_active())
+  if (!allows_ethernet_coexistence(id))
     return SPI_STATUS_BUSY;
 
   // Voice owns the current STA channel while its TLS worker is alive. Do not
@@ -1357,4 +1359,49 @@ spi_status_t wifi_dispatcher_execute(spi_id_t id,
 static void promisc_noop_cb(void *buf, wifi_promiscuous_pkt_type_t type) {
   (void)buf;
   (void)type;
+}
+
+static bool allows_ethernet_coexistence(spi_id_t id) {
+  if (!ethernet_router_is_active())
+    return true;
+  switch (id) {
+    // Tier A: read-only status, IP/MAC queries, completed records, and diagnostic stop.
+    case SPI_ID_WIFI_GET_STA_INFO:
+    case SPI_ID_WIFI_GET_MAC:
+    case SPI_ID_WIFI_GET_IP_INFO:
+    case SPI_ID_WIFI_SCAN_STATUS:
+    case SPI_ID_WIFI_SCAN_STEP_STATUS:
+    case SPI_ID_WIFI_SCAN_STEP_RECORD:
+    case SPI_ID_WIFI_QUICK_STATUS:
+    case SPI_ID_WIFI_QUICK_RECORD:
+    case SPI_ID_WIFI_WARD_STATUS:
+    case SPI_ID_WIFI_WARD_RECORD:
+    case SPI_ID_WIFI_TARGET_SCAN_STATUS:
+    case SPI_ID_WIFI_DEAUTH_STATUS:
+    case SPI_ID_WIFI_EVIL_TWIN_HAS_PASSWORD:
+    case SPI_ID_WIFI_EVIL_TWIN_GET_PASSWORD:
+    case SPI_ID_WIFI_HOST_PROBE_STATUS:
+    case SPI_ID_WIFI_HOST_PROBE_BATCH_STATUS:
+    case SPI_ID_WIFI_UDP_SCAN_STATUS:
+    case SPI_ID_WIFI_PORT_SCAN_STOP:
+      return true;
+    // Tier B: STA client ops and pure-lwIP probes allowed only in USB Ethernet Client mode.
+    case SPI_ID_WIFI_CONNECT:
+    case SPI_ID_WIFI_DISCONNECT:
+    case SPI_ID_WIFI_SCAN:
+    case SPI_ID_WIFI_SCAN_STEP:
+    case SPI_ID_WIFI_APP_SCAN_AP:
+    case SPI_ID_WIFI_APP_SCAN_AP_DETAIL:
+    case SPI_ID_WIFI_HOST_PROBE_START:
+    case SPI_ID_WIFI_HOST_PROBE_BATCH_START:
+    case SPI_ID_WIFI_UDP_SCAN_START:
+    case SPI_ID_WIFI_PORT_SCAN_TARGET_RANGE:
+    case SPI_ID_WIFI_PORT_SCAN_TARGET_LIST:
+    case SPI_ID_WIFI_PORT_SCAN_NETWORK:
+    case SPI_ID_WIFI_PORT_SCAN_CIDR:
+      return !ethernet_router_is_hotspot_active();
+    // Tier C: promiscuous, offensive, channel-hopping, and AP/radio lifecycle mutations.
+    default:
+      return false;
+  }
 }

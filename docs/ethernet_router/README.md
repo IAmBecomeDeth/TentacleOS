@@ -17,28 +17,43 @@ along with TentacleOS. If not, see <https://www.gnu.org/licenses/>.
 
 # Ethernet router service (C5)
 
-`Service/ethernet_router` provides an esp-netif Ethernet uplink backed by bounded
-SPI frame queues. C5 owns DHCP client, routing, hotspot DHCP/DNS and IPv4 NAPT.
-P4 owns USB enumeration and power. Start requires Wi-Fi off and no active Wi-Fi
-operation/session. Other Wi-Fi commands are busy while sharing owns the radio.
-Sleep is blocked until teardown completes.
+`Service/ethernet_router` provides an esp-netif Ethernet uplink (`USB_ETHERNET`)
+backed by bounded SPI frame queues. C5 owns DHCP client and routing in two
+modes selected by `spi_ethernet_start_t.mode`:
 
-After Ethernet DHCP, the router rejects overlapping hotspot/uplink subnets,
-selects Ethernet as the default route, advertises upstream DNS through hotspot
-DHCP and starts the existing configured AP. It never substitutes an open SSID.
-On stop/error it disables NAPT, stops the AP, restores DNS and previous Wi-Fi mode,
-destroys the Ethernet netif and frees queues. The radio stays off as it was before
-entry. An error is retained for the P4 to read after forwarding has stopped.
-Static IP, IPv6 routing and modem uplinks are outside this implementation.
+- **Hotspot mode (`SPI_ETHERNET_MODE_HOTSPOT = 0`, default)**: C5 owns DHCP
+  client, routing, hotspot DHCP/DNS and IPv4 NAPT. Start requires Wi-Fi off and
+  no active Wi-Fi operation/session; other Wi-Fi commands are busy while
+  sharing owns the radio. After Ethernet DHCP, the router rejects overlapping
+  hotspot/uplink subnets and missing upstream DNS, selects Ethernet as the
+  default route, advertises upstream DNS through hotspot DHCP and starts the
+  existing configured AP (`HighBoy_AP`, never substituting an open SSID). On
+  stop/error it disables NAPT, stops the AP, restores DNS and previous Wi-Fi
+  mode (keeping the radio off), destroys the Ethernet netif and frees queues.
+- **Client mode (`SPI_ETHERNET_MODE_CLIENT = 1`)**: brings up `USB_ETHERNET`
+  DHCP without starting SoftAP/NAPT, changing the default netif, rejecting
+  overlapping AP subnets, or aborting on missing DHCP DNS (`0.0.0.0` allowed),
+  and enters `SPI_ETHERNET_STATE_CLIENT` (`4`). Wi-Fi coexistence uses three
+  tiers while `ethernet_router` is active: Tier A (read-only status, IP/MAC
+  queries, completed records, and diagnostic stop) is allowed in both modes;
+  Tier B (STA client ops, scans, and pure-lwIP probes) is allowed only in
+  client mode; Tier C (promiscuous, offensive, channel-hopping, and AP/radio
+  lifecycle mutations) is blocked.
+
+P4 owns USB enumeration and power. Sleep is blocked until teardown completes.
+An error is retained for the P4 to read after forwarding has stopped. Static IP,
+IPv6 routing and modem uplinks are outside this implementation.
 
 ## SPI contract
 
 Category `0x15` contains START, STOP, STATUS, legacy RX/TX fragments,
 CAPABILITIES (`0x1506`) and EXCHANGE (`0x1507`). Both protocol-v2 headers
 reserve the same IDs. P4 requires `SPI_ETHERNET_CAP_PACKET` before USB startup;
-update both applications for this path. START carries a nonzero random session
-token and adapter MAC. Other session operations reject stale tokens. Status
-includes DHCP/sharing/error state, IP/mask/gateway and SSID.
+update both applications for this path. START (`11` bytes with trailing `mode`, backward-compatible with `10`-byte v1
+defaulting to hotspot) carries a nonzero random session token and adapter MAC.
+Other session operations reject stale tokens. STATUS (`76` bytes extending
+`58`-byte v1) includes DHCP/sharing/client/error state, IP/mask/gateway, SSID,
+`mode`, `link_up`, `dhcp_bound`, `has_dns`, `dns1`, `dns2` and `mac`.
 
 EXCHANGE carries zero or one complete Ethernet frame in each direction, bounded
 to 14–1514 bytes. The request body is `[u32 token][packet]`; the reply body is
@@ -62,5 +77,9 @@ of a PSRAM RX copy through its free callback. TX makes a bounded temporary PSRAM
 copy into the queue; no USB/SPI wait runs in the TCP/IP callback.
 
 Build with C5 `CONFIG_LWIP_IP_FORWARD` and `CONFIG_LWIP_IPV4_NAPT` enabled.
-The [P4 sharing document](../ethernet_share/README.md) describes deployment,
-UI, power and the outstanding hardware validation checklist.
+Host mocks (`tools/usb_ethernet/test_ethernet_client_mode.py` and
+`tools/usb_ethernet/test_wifi_eth_coexistence.py`) cover client mode, DNS=0
+tolerance, 10-byte v1 START compatibility and 3-tier Wi-Fi coexistence under
+ASan/UBSan; hardware qualification of client mode remains pending. The
+[P4 sharing document](../ethernet_share/README.md) describes deployment, UI,
+power and the outstanding hardware validation checklist.

@@ -773,6 +773,14 @@ uint32_t spi_bridge_get_timeout(spi_id_t id) {
     case SPI_ID_HOST_BLE_INIT:
     case SPI_ID_HOST_BLE_STOP:
       return SPI_TIMEOUT_BLE_LIFECYCLE_MS;
+    case SPI_ID_NETDIAG_GET_IF_INFO:
+    case SPI_ID_NETDIAG_PING:
+    case SPI_ID_NETDIAG_TRACE_HOPS:
+    case SPI_ID_NETDIAG_DNS_QUERY:
+    case SPI_ID_NETDIAG_PMTU_PROBE:
+    case SPI_ID_NETDIAG_STATUS:
+    case SPI_ID_NETDIAG_CANCEL:
+      return SPI_TIMEOUT_NETDIAG_MS;
     default:
       return SPI_TIMEOUT_DEFAULT_MS;
   }

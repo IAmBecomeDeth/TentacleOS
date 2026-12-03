@@ -38,6 +38,9 @@ extern "C" {
 // Lifecycle commands may need fault cleanup, host synchronization and rollback.
 // Keep their response window above those C5 waits; status polling stays at 1 s.
 #define SPI_TIMEOUT_BLE_LIFECYCLE_MS 10000
+// Network diagnostic start/status/get_if_info RPCs return promptly from C5
+// (probes execute asynchronously off bridge_task); allow 5 s margin.
+#define SPI_TIMEOUT_NETDIAG_MS 5000
 
 #ifdef __cplusplus
 }

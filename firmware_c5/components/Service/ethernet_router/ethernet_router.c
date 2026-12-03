@@ -51,6 +51,7 @@ typedef struct {
   uint8_t bytes[SPI_ETHERNET_MTU];
 } ethernet_router_packet_t;
 static atomic_bool s_active, s_stop;
+static atomic_int s_mode = SPI_ETHERNET_MODE_COUNT;
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_storage;
 static QueueHandle_t s_rx, s_tx;
@@ -65,6 +66,14 @@ static esp_netif_t *s_netif;
 
 bool ethernet_router_is_active(void) {
   return atomic_load(&s_active);
+}
+
+bool ethernet_router_is_hotspot_active(void) {
+  return atomic_load(&s_mode) == SPI_ETHERNET_MODE_HOTSPOT;
+}
+
+bool ethernet_router_is_client_active(void) {
+  return atomic_load(&s_mode) == SPI_ETHERNET_MODE_CLIENT;
 }
 static void free_rx(void *handle, void *buffer) {
   (void)handle;
@@ -100,19 +109,25 @@ static bool alive(void) {
 }
 static void worker(void *arg) {
   (void)arg;
-  esp_netif_t *ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
-  esp_netif_t *previous_default = esp_netif_get_default_netif();
+  bool is_hotspot = (s_start.mode == SPI_ETHERNET_MODE_HOTSPOT);
+  esp_netif_t *ap = NULL;
+  esp_netif_t *previous_default = NULL;
   esp_netif_ip_info_t previous_ip = {0}, ip = {0};
-  esp_netif_dns_info_t previous_dns = {0}, dns = {0};
+  esp_netif_dns_info_t previous_dns = {0}, dns_main = {0}, dns_bak = {0};
   wifi_mode_t previous_mode = WIFI_MODE_NULL;
-  bool sharing = false, ap_changed = false, netif_started = false;
-  esp_err_t ret = ap ? esp_netif_get_ip_info(ap, &previous_ip) : ESP_ERR_INVALID_STATE;
-  if (ret == ESP_OK)
-    ret = esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &previous_dns);
-  if (ret == ESP_OK)
-    ret = esp_wifi_get_mode(&previous_mode);
-  if (ret != ESP_OK)
-    goto cleanup;
+  bool ready = false, ap_changed = false, netif_started = false;
+  esp_err_t ret = ESP_OK;
+  if (is_hotspot) {
+    ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    previous_default = esp_netif_get_default_netif();
+    ret = ap ? esp_netif_get_ip_info(ap, &previous_ip) : ESP_ERR_INVALID_STATE;
+    if (ret == ESP_OK)
+      ret = esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &previous_dns);
+    if (ret == ESP_OK)
+      ret = esp_wifi_get_mode(&previous_mode);
+    if (ret != ESP_OK)
+      goto cleanup;
+  }
   esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_ETH();
   base.if_key = "USB_ETHERNET";
   base.if_desc = "USB Ethernet uplink";
@@ -149,7 +164,7 @@ static void worker(void *arg) {
     if (ret != ESP_OK)
       break;
     if (ip.ip.addr == 0) {
-      if (sharing) {
+      if (ready) {
         ret = ESP_ERR_INVALID_STATE;
         break;
       }
@@ -159,61 +174,78 @@ static void worker(void *arg) {
       }
       continue;
     }
-    if (!sharing) {
-      // Preserve the configured hotspot. Do not silently rewrite credentials or subnets.
-      if ((ip.ip.addr & ip.netmask.addr) == (previous_ip.ip.addr & ip.netmask.addr) ||
-          (ip.ip.addr & previous_ip.netmask.addr) ==
-              (previous_ip.ip.addr & previous_ip.netmask.addr)) {
-        ret = ESP_ERR_INVALID_ARG;
-        break;
+    uint32_t dns1 = 0;
+    uint32_t dns2 = 0;
+    esp_err_t dns_ret = esp_netif_get_dns_info(s_netif, ESP_NETIF_DNS_MAIN, &dns_main);
+    if (dns_ret == ESP_OK)
+      dns1 = dns_main.ip.u_addr.ip4.addr;
+    if (esp_netif_get_dns_info(s_netif, ESP_NETIF_DNS_BACKUP, &dns_bak) == ESP_OK)
+      dns2 = dns_bak.ip.u_addr.ip4.addr;
+    if (!ready) {
+      if (is_hotspot) {
+        // Preserve the configured hotspot. Do not silently rewrite credentials or subnets.
+        if ((ip.ip.addr & ip.netmask.addr) == (previous_ip.ip.addr & ip.netmask.addr) ||
+            (ip.ip.addr & previous_ip.netmask.addr) ==
+                (previous_ip.ip.addr & previous_ip.netmask.addr)) {
+          ret = ESP_ERR_INVALID_ARG;
+          break;
+        }
+        if (dns_ret != ESP_OK || dns1 == 0) {
+          ret = ESP_ERR_INVALID_RESPONSE;
+          break;
+        }
+        ret = esp_netif_set_default_netif(s_netif);
+        if (ret != ESP_OK)
+          break;
+        esp_netif_dhcps_stop(ap);
+        ap_changed = true;
+        uint8_t offer = DHCP_OFFER_DNS;
+        ret = esp_netif_dhcps_option(
+            ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer));
+        if (ret == ESP_OK)
+          ret = esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &dns_main);
+        if (ret == ESP_OK)
+          ret = esp_wifi_set_mode(WIFI_MODE_AP);
+        if (ret == ESP_OK) {
+          wifi_service_start();
+          if (!wifi_service_is_active())
+            ret = ESP_FAIL;
+        }
+        if (ret == ESP_OK) {
+          esp_err_t dhcp = esp_netif_dhcps_start(ap);
+          if (dhcp != ESP_OK && dhcp != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED)
+            ret = dhcp;
+        }
+        if (ret == ESP_OK)
+          ret = esp_netif_napt_enable(ap);
+        if (ret != ESP_OK)
+          break;
+        ESP_LOGI(TAG, "Ethernet uplink ready; hotspot sharing enabled");
+      } else {
+        ESP_LOGI(TAG, "Ethernet uplink ready; client mode active");
       }
-      ret = esp_netif_get_dns_info(s_netif, ESP_NETIF_DNS_MAIN, &dns);
-      if (ret != ESP_OK || dns.ip.u_addr.ip4.addr == 0) {
-        ret = ESP_ERR_INVALID_RESPONSE;
-        break;
-      }
-      ret = esp_netif_set_default_netif(s_netif);
-      if (ret != ESP_OK)
-        break;
-      esp_netif_dhcps_stop(ap);
-      ap_changed = true;
-      uint8_t offer = DHCP_OFFER_DNS;
-      ret = esp_netif_dhcps_option(
-          ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer));
-      if (ret == ESP_OK)
-        ret = esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &dns);
-      if (ret == ESP_OK)
-        ret = esp_wifi_set_mode(WIFI_MODE_AP);
-      if (ret == ESP_OK) {
-        wifi_service_start();
-        if (!wifi_service_is_active())
-          ret = ESP_FAIL;
-      }
-      if (ret == ESP_OK) {
-        esp_err_t dhcp = esp_netif_dhcps_start(ap);
-        if (dhcp != ESP_OK && dhcp != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED)
-          ret = dhcp;
-      }
-      if (ret == ESP_OK)
-        ret = esp_netif_napt_enable(ap);
-      if (ret != ESP_OK)
-        break;
-      sharing = true;
-      ESP_LOGI(TAG, "Ethernet uplink ready; hotspot sharing enabled");
+      ready = true;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_status.state = SPI_ETHERNET_STATE_SHARING;
+    s_status.state = is_hotspot ? SPI_ETHERNET_STATE_SHARING : SPI_ETHERNET_STATE_CLIENT;
+    s_status.mode = s_start.mode;
+    s_status.link_up = 1;
+    s_status.dhcp_bound = 1;
+    s_status.has_dns = (dns1 != 0 || dns2 != 0) ? 1 : 0;
+    s_status.dns1 = dns1;
+    s_status.dns2 = dns2;
     s_status.ip = ip.ip.addr;
     s_status.mask = ip.netmask.addr;
     s_status.gateway = ip.gw.addr;
+    memcpy(s_status.mac, s_start.mac, SPI_ETHERNET_MAC_SIZE);
     xSemaphoreGive(s_lock);
   }
 cleanup:
   if (ret != ESP_OK)
     failure(ret);
-  if (sharing)
+  if (is_hotspot && ready)
     esp_netif_napt_disable(ap);
-  if (ap_changed) {
+  if (is_hotspot && ap_changed) {
     wifi_service_stop();
     esp_netif_dhcps_stop(ap);
     esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &previous_dns);
@@ -224,7 +256,7 @@ cleanup:
       esp_netif_action_disconnected(s_netif, NULL, 0, NULL);
       esp_netif_action_stop(s_netif, NULL, 0, NULL);
     }
-    if (previous_default)
+    if (is_hotspot && previous_default != NULL)
       esp_netif_set_default_netif(previous_default);
     esp_netif_destroy(s_netif);
     s_netif = NULL;
@@ -242,6 +274,7 @@ cleanup:
   s_storage = NULL;
   s_rx_packet = NULL;
   s_tx_packet = NULL;
+  atomic_store(&s_mode, SPI_ETHERNET_MODE_COUNT);
   atomic_store(&s_active, false);
   xSemaphoreGive(s_lock);
   vTaskDelete(NULL);
@@ -311,20 +344,24 @@ spi_status_t ethernet_router_execute(
     return SPI_STATUS_BUSY;
   spi_status_t result = SPI_STATUS_OK;
   if (id == SPI_ID_ETHERNET_START) {
-    if (length != sizeof(s_start)) {
+    if (length != SPI_ETHERNET_START_V1_SIZE && length != sizeof(s_start)) {
       result = SPI_STATUS_INVALID_ARG;
       goto done;
     }
-    if (atomic_load(&s_active) || wifi_service_is_active() || wifi_service_is_busy() ||
-        grok_wifi_is_active() || session_manager_is_active() || spi_bridge_async_scan_busy()) {
+    spi_ethernet_start_t start_req = {0};
+    memcpy(&start_req, payload, length);
+    if (start_req.mode >= SPI_ETHERNET_MODE_COUNT || (start_req.mac[0] & 1)) {
+      result = SPI_STATUS_INVALID_ARG;
+      goto done;
+    }
+    bool is_hotspot = (start_req.mode == SPI_ETHERNET_MODE_HOTSPOT);
+    if (atomic_load(&s_active) || session_manager_is_active() || spi_bridge_async_scan_busy() ||
+        wifi_service_is_busy() ||
+        (is_hotspot && (wifi_service_is_active() || grok_wifi_is_active()))) {
       result = SPI_STATUS_BUSY;
       goto done;
     }
-    memcpy(&s_start, payload, sizeof(s_start));
-    if (s_start.mac[0] & 1) {
-      result = SPI_STATUS_INVALID_ARG;
-      goto done;
-    }
+    s_start = start_req;
     s_storage =
         heap_caps_calloc(PACKET_DEPTH * 2 + 2, sizeof(ethernet_router_packet_t), MALLOC_CAP_SPIRAM);
     if (s_storage == NULL) {
@@ -343,16 +380,24 @@ spi_status_t ethernet_router_execute(
     s_rx_offset = 0;
     s_tx_offset = 0;
     s_tx_seq = 0;
-    s_status = (spi_ethernet_status_t){.token = token, .state = SPI_ETHERNET_STATE_DHCP};
-    wifi_config_t ap_config;
-    if (esp_wifi_get_config(WIFI_IF_AP, &ap_config) == ESP_OK)
-      memcpy(s_status.ssid, ap_config.ap.ssid, sizeof(ap_config.ap.ssid));
+    s_status = (spi_ethernet_status_t){.token = token,
+                                       .state = SPI_ETHERNET_STATE_DHCP,
+                                       .mode = s_start.mode,
+                                       .link_up = 1};
+    memcpy(s_status.mac, s_start.mac, SPI_ETHERNET_MAC_SIZE);
+    if (is_hotspot) {
+      wifi_config_t ap_config;
+      if (esp_wifi_get_config(WIFI_IF_AP, &ap_config) == ESP_OK)
+        memcpy(s_status.ssid, ap_config.ap.ssid, sizeof(ap_config.ap.ssid));
+    }
     s_heartbeat = esp_timer_get_time();
+    atomic_store(&s_mode, s_start.mode);
     atomic_store(&s_stop, false);
     atomic_store(&s_active, true);
     if (xTaskCreatePinnedToCore(
             worker, "eth_router", ROUTER_STACK, NULL, SYS_PRIO_SERVICE_LO, NULL, SYS_CORE_MAIN) !=
         pdPASS) {
+      atomic_store(&s_mode, SPI_ETHERNET_MODE_COUNT);
       atomic_store(&s_active, false);
       vQueueDelete(s_rx);
       vQueueDelete(s_tx);

@@ -59,6 +59,7 @@ static const char *TAG = "ETH_SHARE";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static ethernet_share_snapshot_t s_snapshot;
 static atomic_bool s_running, s_stop;
+static atomic_int s_mode = ETHERNET_SHARE_MODE_HOTSPOT;
 
 const char *ethernet_share_stage_name(ethernet_share_stage_t stage) {
   static const char *const names[ETHERNET_SHARE_STAGE_COUNT] = {"Power lease",
@@ -97,7 +98,11 @@ static void state(ethernet_share_state_t next, esp_err_t error) {
     ESP_LOGE(TAG, "%s failed: %s", ethernet_share_stage_name(stage), esp_err_to_name(error));
     led_signal_error();
   } else if (next == ETHERNET_SHARE_ONLINE) {
-    ESP_LOGI(TAG, "Ethernet hotspot sharing active");
+    ESP_LOGI(TAG,
+             "%s",
+             atomic_load(&s_mode) == ETHERNET_SHARE_MODE_CLIENT
+                 ? "Ethernet client active"
+                 : "Ethernet hotspot sharing active");
     led_signal_info();
   }
 }
@@ -137,6 +142,7 @@ static bool recover_exchange_timeout(esp_err_t result, unsigned *timeouts) {
 
 static void worker(void *unused) {
   (void)unused;
+  ethernet_share_mode_t mode = (ethernet_share_mode_t)atomic_load(&s_mode);
   uint8_t *rx = NULL, *tx = NULL;
   bool phy = false, awake = false, host = false, role = false, powered = false, routed = false;
   uint32_t token = 0;
@@ -146,18 +152,20 @@ static void worker(void *unused) {
   if (ret != ESP_OK)
     goto cleanup;
   awake = true;
-  set_stage(ETHERNET_SHARE_STAGE_PRESET);
-  if (wifi_service_is_active()) {
-    ret = ESP_ERR_INVALID_STATE;
-    goto cleanup;
+  if (mode == ETHERNET_SHARE_MODE_HOTSPOT) {
+    set_stage(ETHERNET_SHARE_STAGE_PRESET);
+    if (wifi_service_is_active()) {
+      ret = ESP_ERR_INVALID_STATE;
+      goto cleanup;
+    }
+    ret = wifi_service_save_ap_config(WIFI_HOTSPOT_PRESET_SSID,
+                                      WIFI_HOTSPOT_PRESET_PASSWORD,
+                                      WIFI_HOTSPOT_PRESET_MAX_CLIENTS,
+                                      WIFI_HOTSPOT_PRESET_IP,
+                                      false);
+    if (ret != ESP_OK)
+      goto cleanup;
   }
-  ret = wifi_service_save_ap_config(WIFI_HOTSPOT_PRESET_SSID,
-                                    WIFI_HOTSPOT_PRESET_PASSWORD,
-                                    WIFI_HOTSPOT_PRESET_MAX_CLIENTS,
-                                    WIFI_HOTSPOT_PRESET_IP,
-                                    false);
-  if (ret != ESP_OK)
-    goto cleanup;
   set_stage(ETHERNET_SHARE_STAGE_ROUTER_START);
   uint32_t capabilities = 0;
   size_t capability_bytes = 0;
@@ -342,6 +350,16 @@ static void worker(void *unused) {
         token = 0;
         exchange_timeouts = 0;
       }
+      portENTER_CRITICAL(&s_lock);
+      s_snapshot.link_up = false;
+      s_snapshot.dhcp_bound = false;
+      s_snapshot.has_dns = false;
+      s_snapshot.ip = 0;
+      s_snapshot.mask = 0;
+      s_snapshot.gateway = 0;
+      s_snapshot.dns1 = 0;
+      s_snapshot.dns2 = 0;
+      portEXIT_CRITICAL(&s_lock);
       start_deadline = 0;
       if (powered)
         state(identified ? ETHERNET_SHARE_WAIT_LINK : ETHERNET_SHARE_WAIT_ADAPTER, ESP_OK);
@@ -353,6 +371,8 @@ static void worker(void *unused) {
       request.token = esp_random();
       if (request.token == 0)
         request.token = 1;
+      request.mode = (mode == ETHERNET_SHARE_MODE_CLIENT) ? SPI_ETHERNET_MODE_CLIENT
+                                                          : SPI_ETHERNET_MODE_HOTSPOT;
       ret = command(SPI_ID_ETHERNET_START, &request, sizeof(request), NULL, 0, NULL);
       if (ret == ESP_ERR_NOT_FINISHED) {
         if (start_deadline == 0)
@@ -365,29 +385,49 @@ static void worker(void *unused) {
       if (ret != ESP_OK)
         break;
       token = request.token;
+      portENTER_CRITICAL(&s_lock);
+      s_snapshot.link_up = true;
+      memcpy(s_snapshot.mac, request.mac, sizeof(s_snapshot.mac));
+      portEXIT_CRITICAL(&s_lock);
       state(ETHERNET_SHARE_DHCP, ESP_OK);
     }
     if (now >= next_status) {
       set_stage(ETHERNET_SHARE_STAGE_ROUTER_STATUS);
-      spi_ethernet_status_t status;
+      spi_ethernet_status_t status = {0};
       size_t bytes = 0;
       ret = command(SPI_ID_ETHERNET_STATUS, &token, sizeof(token), &status, sizeof(status), &bytes);
       if (ret != ESP_OK)
         break;
-      if (bytes != sizeof(status) || status.token != token) {
+      if ((bytes != sizeof(status) && bytes != SPI_ETHERNET_STATUS_V1_SIZE) ||
+          status.token != token) {
         ret = ESP_ERR_INVALID_RESPONSE;
         break;
       }
       if (status.state == SPI_ETHERNET_STATE_ERROR) {
-        ret = status.error;
+        ret = status.error != ESP_OK ? status.error : ESP_ERR_INVALID_RESPONSE;
         break;
       }
       portENTER_CRITICAL(&s_lock);
+      s_snapshot.mode = mode;
       s_snapshot.ip = status.ip;
+      s_snapshot.mask = status.mask;
+      s_snapshot.gateway = status.gateway;
+      s_snapshot.dns1 = status.dns1;
+      s_snapshot.dns2 = status.dns2;
+      s_snapshot.link_up = bytes >= sizeof(status) ? (status.link_up != 0) : true;
+      s_snapshot.dhcp_bound = bytes >= sizeof(status) ? (status.dhcp_bound != 0) : (status.ip != 0);
+      s_snapshot.has_dns =
+          bytes >= sizeof(status) ? (status.has_dns != 0) : (status.dns1 != 0 || status.dns2 != 0);
+      memcpy(s_snapshot.mac,
+             bytes >= sizeof(status) ? status.mac : request.mac,
+             sizeof(s_snapshot.mac));
       memcpy(s_snapshot.ssid, status.ssid, sizeof(s_snapshot.ssid));
       s_snapshot.ssid[sizeof(s_snapshot.ssid) - 1] = 0;
       portEXIT_CRITICAL(&s_lock);
-      if (status.state == SPI_ETHERNET_STATE_SHARING)
+      bool is_online = (mode == ETHERNET_SHARE_MODE_CLIENT)
+                           ? (status.state == SPI_ETHERNET_STATE_CLIENT)
+                           : (status.state == SPI_ETHERNET_STATE_SHARING);
+      if (is_online)
         state(ETHERNET_SHARE_ONLINE, ESP_OK);
       next_status = now + STATUS_PERIOD_US;
     }
@@ -473,13 +513,16 @@ cleanup:
   vTaskDelete(NULL);
 }
 
-esp_err_t ethernet_share_start(void) {
+static esp_err_t start_with_mode(ethernet_share_mode_t mode) {
+  if (mode < ETHERNET_SHARE_MODE_HOTSPOT || mode >= ETHERNET_SHARE_MODE_COUNT)
+    return ESP_ERR_INVALID_ARG;
   bool expected = false;
   if (!atomic_compare_exchange_strong(&s_running, &expected, true))
     return ESP_ERR_INVALID_STATE;
   atomic_store(&s_stop, false);
+  atomic_store(&s_mode, (int)mode);
   portENTER_CRITICAL(&s_lock);
-  s_snapshot = (ethernet_share_snapshot_t){0};
+  s_snapshot = (ethernet_share_snapshot_t){.mode = mode};
   portEXIT_CRITICAL(&s_lock);
   if (xTaskCreatePinnedToCore(
           worker, "eth_share", WORKER_STACK, NULL, SYS_PRIO_SERVICE_LO, NULL, SYS_CORE_RADIO) !=
@@ -489,6 +532,14 @@ esp_err_t ethernet_share_start(void) {
     return ESP_ERR_NO_MEM;
   }
   return ESP_OK;
+}
+
+esp_err_t ethernet_share_start(void) {
+  return start_with_mode(ETHERNET_SHARE_MODE_HOTSPOT);
+}
+
+esp_err_t ethernet_share_start_client(void) {
+  return start_with_mode(ETHERNET_SHARE_MODE_CLIENT);
 }
 void ethernet_share_stop(void) {
   atomic_store(&s_stop, true);

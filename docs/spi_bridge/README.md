@@ -322,8 +322,10 @@ alone; `op` selects the operation within it.
 | `SPI_CAT_IR`      | `0x08` | P4-native IR (handled locally by `host_link_ir`, never relayed) |
 | `SPI_CAT_SUBGHZ`  | `0x09` | P4-native Sub-GHz (handled locally by `host_link_subghz`, never relayed) |
 | `SPI_CAT_AUDIO`   | `0x0A` | P4-native audio (handled locally by `host_link_audio`, never relayed) |
-| `SPI_CAT_LED`     | `0x0B` | P4-native status LED (handled locally by `host_link_led`, never relayed) |
-| `SPI_CAT_SESSION` | `0xFF` | inline session handlers |
+| `SPI_CAT_LED`      | `0x0B` | P4-native status LED (handled locally by `host_link_led`, never relayed) |
+| `SPI_CAT_ETHERNET` | `0x15` | USB Ethernet uplink (`ethernet_router` / `ethernet_share`) |
+| `SPI_CAT_NETDIAG`  | `0x16` | Network diagnostics (P4 `spi_netdiag.c`; C5 `net_diag` dispatcher pending) |
+| `SPI_CAT_SESSION`  | `0xFF` | inline session handlers |
 
 In C, the `SPI_ID_*` constants stay single named values (e.g.
 `SPI_ID_WIFI_SCAN = SPI_CMD(SPI_CAT_WIFI, 0x10) = 0x0110`), so call sites and
@@ -578,7 +580,9 @@ Full detail: [`../c5_flasher/README.md`](../c5_flasher/README.md) and
 
 **P4 (master)**
 - `components/Service/spi_bridge/` - `spi_bridge.c` (send command, stream task),
-  `spi_session.c` (session/heartbeat), `spi_protocol.h` (shared contract)
+  `spi_session.c` (session/heartbeat), `spi_netdiag.c` / `spi_netdiag.h`
+  (job-polling network diagnostics RPC wrapper, `SPI_TIMEOUT_NETDIAG_MS = 5000 ms`,
+  excluded from automatic transport request retry), `spi_protocol.h` (shared contract)
 - `components/Drivers/spi_bridge_phy/` - SPI master PHY + IRQ edge ISR
 - `components/Service/bridge_manager/` - bridge lifecycle, app + proto-version
   checks, C5 link monitor, OTA trigger
@@ -897,6 +901,22 @@ commands; `FRAME` is a device→app STREAM.
   u16 width }`, followed by `rows * width` little-endian RGB565 pixels. The screen
   is streamed as horizontal row-strips; `y == 0` marks the first strip of a new
   frame.
+
+### Network Diagnostics (`0x16`)
+
+Job-polling RPC contract (`spi_netdiag.c` on P4, `tools/usb_ethernet/test_spi_netdiag.py`
+host-mock test). C5 `net_diag` dispatcher implementation is deferred to the `net_diag`
+milestone and currently returns `SPI_STATUS_UNSUPPORTED` on C5.
+
+| Command | Op | `spi_id_t` |
+|---------|----|------------|
+| `SPI_ID_NETDIAG_GET_IF_INFO` | `0x01` | `0x1601` |
+| `SPI_ID_NETDIAG_PING` | `0x02` | `0x1602` |
+| `SPI_ID_NETDIAG_TRACE_HOPS` | `0x03` | `0x1603` |
+| `SPI_ID_NETDIAG_DNS_QUERY` | `0x04` | `0x1604` |
+| `SPI_ID_NETDIAG_PMTU_PROBE` | `0x05` | `0x1605` |
+| `SPI_ID_NETDIAG_STATUS` | `0x06` | `0x1606` |
+| `SPI_ID_NETDIAG_CANCEL` | `0x07` | `0x1607` |
 
 ### Session (`0xFF`)
 
@@ -1270,6 +1290,8 @@ selects the operation within it. Together they pack into `spi_id_t` via
 - `0x04`: Meshtastic phone bridge.
 - `0x05`: MeshCore phone bridge.
 - `0x06`: Companion host-link BLE relay (routed to `bt_dispatcher`).
+- `0x15`: USB Ethernet uplink (`ethernet_router`).
+- `0x16`: Network diagnostics (`SPI_CAT_NETDIAG`; C5 `net_diag` dispatcher pending).
 - `0xFF`: Session lifecycle (heartbeat, lost, stop).
 
 `SPI_ID_SYSTEM_LOG` (`0x0007`) is a C5→P4 stream that forwards this chip's log

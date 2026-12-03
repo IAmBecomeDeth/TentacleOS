@@ -62,11 +62,13 @@ static esp_err_t cdc_acm_host_send_custom_request(void *dev,uint8_t dir,uint8_t 
   data[0]=28;data[2]=1;data[5]=8;data[17]=8;data[20]=4;data[24]=4;break;
  case USB_STRING_REQUEST:
   assert(dir==0x80&&len==26);memset(data,0,len);data[0]=26;data[1]=3;
-  for(unsigned i=0;i<12;i++)data[2+i*2]='0';data[4]='2';break;
+  for(unsigned i=0;i<12;i++){data[2+i*2]='0';}
+  data[4]='2';break;
  case SET_INPUT_SIZE: assert(dir==CONTROL_OUT&&len==4);break;
  case SET_INTERFACE:
   assert(dir==STANDARD_INTERFACE_OUT&&value==1&&index==5&&len==0);
-  if(fail_set)return ESP_ERR_TIMEOUT;break;
+  if(fail_set){return ESP_ERR_TIMEOUT;}
+  break;
  case GET_INTERFACE:
   assert(dir==STANDARD_INTERFACE_IN&&index==5&&len==1);
   *data=wrong_get?0:1;break;

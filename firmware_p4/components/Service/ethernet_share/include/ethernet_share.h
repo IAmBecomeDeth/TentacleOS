@@ -51,17 +51,32 @@ typedef enum {
   ETHERNET_SHARE_STAGE_PRESET,
   ETHERNET_SHARE_STAGE_COUNT
 } ethernet_share_stage_t;
+typedef enum {
+  ETHERNET_SHARE_MODE_HOTSPOT = 0,
+  ETHERNET_SHARE_MODE_CLIENT = 1,
+  ETHERNET_SHARE_MODE_COUNT
+} ethernet_share_mode_t;
 #define ETHERNET_SHARE_POWER_DETAIL_SIZE 128
 typedef struct {
   ethernet_share_state_t state;
   ethernet_share_stage_t stage;
+  ethernet_share_mode_t mode;
   esp_err_t error;
   uint32_t ip;
+  uint32_t mask;
+  uint32_t gateway;
+  uint32_t dns1;
+  uint32_t dns2;
+  bool link_up;
+  bool dhcp_bound;
+  bool has_dns;
+  uint8_t mac[6];
   uint32_t received, transmitted;
   char ssid[33];
   char power_detail[ETHERNET_SHARE_POWER_DETAIL_SIZE];
 } ethernet_share_snapshot_t;
 esp_err_t ethernet_share_start(void);
+esp_err_t ethernet_share_start_client(void);
 void ethernet_share_stop(void);
 void ethernet_share_get(ethernet_share_snapshot_t *out);
 const char *ethernet_share_stage_name(ethernet_share_stage_t stage);

@@ -21,6 +21,8 @@
 extern "C" {
 #endif
 bool ethernet_router_is_active(void);
+bool ethernet_router_is_hotspot_active(void);
+bool ethernet_router_is_client_active(void);
 // Output capacity must be SPI_ETHERNET_REPLY_META_SIZE + SPI_ETHERNET_MTU.
 spi_status_t ethernet_router_exchange(const uint8_t *payload,
                                       uint16_t length,
