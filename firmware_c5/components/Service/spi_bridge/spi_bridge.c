@@ -50,6 +50,8 @@
 #include "session_manager.h"
 #include "signal_monitor.h"
 #include "spi_slave_driver.h"
+#include "net_diag.h"
+#include "netdiag_dispatcher.h"
 #include "wifi_dispatcher.h"
 #include "ethernet_router.h"
 #include "wifi_quick_scan.h"
@@ -271,6 +273,9 @@ esp_err_t spi_bridge_slave_init_mode(spi_bridge_mode_t mode) {
     return ret;
   if (wifi_quick_scan_init() != ESP_OK) {
     ESP_LOGW(TAG, "Quick scan unavailable: initialization failed");
+  }
+  if (net_diag_init() != ESP_OK) {
+    ESP_LOGW(TAG, "Net diag unavailable: initialization failed");
   }
   if (xTaskCreatePinnedToCore(bridge_task,
                               "spi_bridge_task",
@@ -854,6 +859,17 @@ static void bridge_task(void *pvParameters) {
           status =
               wifi_dispatcher_execute(cmd, cmd_payload, header->length, resp_payload, &resp_len);
           break;
+        case SPI_CAT_NETDIAG: {
+          netdiag_dispatcher_req_t nd_req = {
+              .id = cmd,
+              .payload = cmd_payload,
+              .len = header->length,
+              .out_payload = resp_payload,
+              .out_len = &resp_len,
+          };
+          status = netdiag_dispatcher_execute(&nd_req);
+          break;
+        }
         case 0x11: // additive Muse category, legacy protocol unchanged
           status =
               hb_muse_c5_service_execute(cmd, cmd_payload, header->length, resp_payload, &resp_len);

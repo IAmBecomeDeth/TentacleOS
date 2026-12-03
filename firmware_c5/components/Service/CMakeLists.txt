@@ -61,6 +61,12 @@ idf_component_register(SRCS
 
   "esp_now/service_esp_now.c"
   "ota/ota_service.c"
+  "net_diag/net_diag_proto.c"
+  "net_diag/net_diag_dns.c"
+  "net_diag/net_diag_pmtu.c"
+  "net_diag/net_diag_job.c"
+  "net_diag/net_diag_lwip.c"
+  "net_diag/net_diag.c"
   ${SPI_BRIDGE_SRCS}
   ${SD_CARD_SRCS}
   ${MESHTASTIC_SRCS}
@@ -87,6 +93,7 @@ idf_component_register(SRCS
   "meshcore/include"
   "host_link/include"
   "ota/include"
+  "net_diag/include"
   "${GENERATED_VERSION_DIR}"
 
 
@@ -104,6 +111,7 @@ idf_component_register(SRCS
     esp_timer
     esp_common
     esp_netif
+    lwip
     esp-tls
     mbedtls
     esp_app_format
