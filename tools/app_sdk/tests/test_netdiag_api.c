@@ -632,6 +632,9 @@ int main(void) {
   ping_cfg.timeout_ms = 0;
   assert(nd->ping(&ping_cfg, &ping_res) == ESP_ERR_INVALID_ARG);
   ping_cfg.timeout_ms = 200;
+  ping_cfg.size = 1473;
+  assert(nd->ping(&ping_cfg, &ping_res) == ESP_ERR_INVALID_ARG);
+  ping_cfg.size = 0;
   ping_cfg.iface = TOS_NETDIAG_IF_COUNT;
   assert(nd->ping(&ping_cfg, &ping_res) == ESP_ERR_INVALID_ARG);
 
@@ -761,6 +764,19 @@ int main(void) {
   s_mock_status.error = ESP_ERR_TIMEOUT;
   assert(nd->ping(&ping_cfg, &ping_res) == ESP_ERR_TIMEOUT && ping_res.sent == 0);
   assert(g_active_c5_jobs == 0);
+
+  /* Corrupt C5 hop_count / addr_count bounds rejected with ESP_ERR_INVALID_RESPONSE */
+  memset(&s_mock_status, 0, sizeof(s_mock_status));
+  s_mock_status.state = SPI_NETDIAG_JOB_DONE;
+  s_mock_status.result.trace.hop_count = TOS_NETDIAG_MAX_HOPS + 1u;
+  assert(nd->discover_hops(&trace_cfg, &trace_res) == ESP_ERR_INVALID_RESPONSE);
+  assert(trace_res.hop_count == 0);
+
+  memset(&s_mock_status, 0, sizeof(s_mock_status));
+  s_mock_status.state = SPI_NETDIAG_JOB_DONE;
+  s_mock_status.result.dns.addr_count = TOS_NETDIAG_DNS_ADDRS_MAX + 1u;
+  assert(nd->dns_lookup(&dns_cfg, &dns_res) == ESP_ERR_INVALID_RESPONSE);
+  assert(dns_res.addr_count == 0);
 
   /* 6. Mid-poll should_stop() aborts & cancels active C5 job */
   reset_mocks();
@@ -1500,6 +1516,40 @@ int main(void) {
   size_t vlen = fread(verify_outside, 1, sizeof(verify_outside), of);
   fclose(of);
   assert(vlen == 6 && memcmp(verify_outside, "SECRET", 6) == 0);
+
+  /* 8. Regular-file intermediate parent dir rejected */
+  assert(fs->write_file(target_path, "REG", 3) == ESP_OK);
+  snprintf(bad_path, sizeof(bad_path), "%s/apps_data/targets.cfg/child.txt", sd_root);
+  assert(fs->write_file(bad_path, "x", 1) == ESP_ERR_INVALID_ARG);
+  assert(fs->remove_file(target_path) == ESP_OK);
+
+  /* 9. Exact path length boundary (250 accepted, 251 rejected) */
+  char exact_250[260];
+  char over_251[260];
+  int plen = snprintf(exact_250, sizeof(exact_250), "%s/apps_data/", sd_root);
+  assert(plen > 0 && plen < 230);
+  size_t fill_250 = 250u - (size_t)plen;
+  memset(exact_250 + plen, 'a', fill_250);
+  exact_250[250] = '\0';
+  assert(strlen(exact_250) == 250u);
+  assert(fs->write_file(exact_250, "ok", 2) == ESP_OK);
+  assert(fs->remove_file(exact_250) == ESP_OK);
+
+  memcpy(over_251, exact_250, 250u);
+  over_251[250] = 'b';
+  over_251[251] = '\0';
+  assert(strlen(over_251) == 251u);
+  assert(fs->write_file(over_251, "no", 2) == ESP_ERR_INVALID_ARG);
+  assert(fs->remove_file(over_251) == ESP_ERR_INVALID_ARG);
+
+  /* 10. TOS_CAP_FS_WRITE without TOS_CAP_FS_READ isolation */
+  tos_app_ctx_t ctx_wo = {.granted_caps = TOS_CAP_FS_WRITE};
+  s_fs_ctx = &ctx_wo;
+  assert(fs->write_file(target_path, "wo", 2) == ESP_OK);
+  assert(fs->open(target_path) == NULL);
+  tos_fs_dirent_t ents[4];
+  assert(fs->list(apps_data_dir, ents, 4) == -1);
+  assert(fs->remove_file(target_path) == ESP_OK);
 
   puts("PASS: bounded /sdcard/apps_data/ write_file and remove_file sandbox");
   return 0;

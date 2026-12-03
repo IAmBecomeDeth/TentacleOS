@@ -238,6 +238,93 @@ static void test_decode_and_malformed(void) {
   cpos += 10u; // TYPE/CLASS/TTL/RDLEN=0
   assert(!net_diag_dns_decode_response(bad, cpos, 0x1122u, &rep));
 
+  // '0' (0x30 = 48-byte) label hiding an 18-hop backward pointer loop caught by PTR_MAX_HOPS
+  uint8_t lbl0_pkt[160];
+  memset(lbl0_pkt, 0, sizeof(lbl0_pkt));
+  lbl0_pkt[0] = 0x11u;
+  lbl0_pkt[1] = 0x22u;
+  lbl0_pkt[2] = 0x81u;
+  lbl0_pkt[5] = 1u;
+  lbl0_pkt[7] = 1u;
+  lbl0_pkt[12] = 0x30u; /* '0' = 48-byte label at offset 12..60 */
+  lbl0_pkt[13] = 1u;
+  lbl0_pkt[14] = 'a';
+  lbl0_pkt[15] = 0u;
+  uint8_t lprev = 13u;
+  size_t lcur = 16u;
+  for (int h = 0; h < 18; h++) {
+    lbl0_pkt[lcur] = 0xC0u;
+    lbl0_pkt[lcur + 1u] = lprev;
+    lprev = (uint8_t)lcur;
+    lcur += 2u;
+  }
+  size_t lp = 12u + 1u + 0x30u;
+  lbl0_pkt[lp++] = 0u;
+  lbl0_pkt[lp + 1u] = 1u;
+  lbl0_pkt[lp + 3u] = 1u;
+  lp += 4u;
+  lbl0_pkt[lp++] = 0xC0u;
+  lbl0_pkt[lp++] = lprev;
+  lp += 10u;
+  assert(!net_diag_dns_decode_response(lbl0_pkt, lp, 0x1122u, &rep));
+
+  // ancount == 65535 on 12-byte header rejected cleanly
+  uint8_t hdr_only[12] = {0x11u, 0x22u, 0x81u, 0x80u, 0u, 0u, 0xFFu, 0xFFu, 0u, 0u, 0u, 0u};
+  assert(!net_diag_dns_decode_response(hdr_only, sizeof(hdr_only), 0x1122u, &rep));
+
+  // TYPE A with rdlength != 4 (0 and 5) ignored cleanly without reading OOB
+  uint8_t bad_rdlen[128];
+  memset(bad_rdlen, 0, sizeof(bad_rdlen));
+  bad_rdlen[0] = 0x55u;
+  bad_rdlen[1] = 0x66u;
+  bad_rdlen[2] = 0x81u;
+  bad_rdlen[5] = 1u;
+  bad_rdlen[7] = 2u;
+  const uint8_t qn[] = {1u, 'a', 0u, 0u, 1u, 0u, 1u};
+  memcpy(bad_rdlen + 12u, qn, sizeof(qn));
+  size_t bp = 12u + sizeof(qn);
+  bad_rdlen[bp++] = 0xC0u;
+  bad_rdlen[bp++] = 0x0Cu;
+  bad_rdlen[bp + 1u] = 1u;
+  bad_rdlen[bp + 3u] = 1u;
+  bad_rdlen[bp + 9u] = 0u; /* rdlength = 0 */
+  bp += 10u;
+  bad_rdlen[bp++] = 0xC0u;
+  bad_rdlen[bp++] = 0x0Cu;
+  bad_rdlen[bp + 1u] = 1u;
+  bad_rdlen[bp + 3u] = 1u;
+  bad_rdlen[bp + 9u] = 5u; /* rdlength = 5 */
+  bp += 10u + 5u;
+  assert(net_diag_dns_decode_response(bad_rdlen, bp, 0x5566u, &rep));
+  assert(rep.addr_count == 0u);
+
+  // > 4 valid A records capped cleanly at NET_DIAG_DNS_ADDRS_MAX (4)
+  uint8_t many_a[256];
+  memset(many_a, 0, sizeof(many_a));
+  many_a[0] = 0x77u;
+  many_a[1] = 0x88u;
+  many_a[2] = 0x81u;
+  many_a[5] = 1u;
+  many_a[7] = 6u;
+  memcpy(many_a + 12u, qn, sizeof(qn));
+  size_t mp = 12u + sizeof(qn);
+  for (uint8_t i = 0u; i < 6u; i++) {
+    many_a[mp++] = 0xC0u;
+    many_a[mp++] = 0x0Cu;
+    many_a[mp + 1u] = 1u;
+    many_a[mp + 3u] = 1u;
+    many_a[mp + 9u] = 4u;
+    mp += 10u;
+    many_a[mp++] = 1u;
+    many_a[mp++] = 1u;
+    many_a[mp++] = 1u;
+    many_a[mp++] = (uint8_t)(i + 1u);
+  }
+  assert(net_diag_dns_decode_response(many_a, mp, 0x7788u, &rep));
+  assert(rep.addr_count == NET_DIAG_DNS_ADDRS_MAX);
+  assert(rep.addrs_net[0] == ip4_net("1.1.1.1"));
+  assert(rep.addrs_net[3] == ip4_net("1.1.1.4"));
+
   // 20k deterministic fuzz corpus
   uint8_t fuzz_buf[NET_DIAG_DNS_PACKET_MAX];
   uint32_t seed = 7u;

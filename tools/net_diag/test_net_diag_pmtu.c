@@ -140,6 +140,30 @@ static void test_invalid_args(void) {
     probe = net_diag_pmtu_next_size(&st);
   }
   assert(st.has_ok && st.best_ok == 1401u && st.probes_sent <= NET_DIAG_PMTU_MAX_PROBES);
+  assert(!net_diag_pmtu_step(&st, NET_DIAG_PMTU_EV_OK, 0u));
+
+  // Misbehaving router FRAG_NEEDED with next_hop_mtu >= mid (2000 and == mid) & < min_mtu (28)
+  net_diag_pmtu_cfg_t mis = {.min_mtu = 576u, .max_mtu = 1500u, .if_mtu = 1500u};
+  assert(net_diag_pmtu_init(&st, &mis));
+  assert(net_diag_pmtu_next_size(&st) == 1500u);
+  assert(net_diag_pmtu_step(&st, NET_DIAG_PMTU_EV_FRAG_NEEDED, 2000u));
+  uint16_t next1 = net_diag_pmtu_next_size(&st);
+  assert(next1 < 1500u && next1 >= 576u);
+  assert(net_diag_pmtu_step(&st, NET_DIAG_PMTU_EV_FRAG_NEEDED, next1));
+  uint16_t next2 = net_diag_pmtu_next_size(&st);
+  assert(next2 < next1 && next2 >= 576u);
+  assert(net_diag_pmtu_step(&st, NET_DIAG_PMTU_EV_FRAG_NEEDED, 28u));
+  assert(st.frag_needed_mtu == 28u);
+  uint16_t next3 = net_diag_pmtu_next_size(&st);
+  assert(next3 < next2 && next3 >= 576u);
+
+  // if_mtu == 28 boundary
+  net_diag_pmtu_cfg_t floor_if = {.min_mtu = 28u, .max_mtu = 1500u, .if_mtu = 28u};
+  assert(net_diag_pmtu_init(&st, &floor_if));
+  assert(st.low == 28u && st.high == 28u && net_diag_pmtu_next_size(&st) == 28u);
+  assert(net_diag_pmtu_step(&st, NET_DIAG_PMTU_EV_OK, 0u));
+  assert(net_diag_pmtu_next_size(&st) == 0u && st.best_ok == 28u);
+  assert(!net_diag_pmtu_step(&st, NET_DIAG_PMTU_EV_TIMEOUT, 0u));
 }
 
 int main(void) {

@@ -306,6 +306,9 @@ int main(void) {
   ping_req.count = 0;
   assert(spi_netdiag_ping(&ping_req, NULL, NULL, &ping_res) == ESP_ERR_INVALID_ARG);
   ping_req.count = 3;
+  ping_req.size = 1473;
+  assert(spi_netdiag_ping(&ping_req, NULL, NULL, &ping_res) == ESP_ERR_INVALID_ARG);
+  ping_req.size = 0;
   trace_req.max_hops = SPI_NETDIAG_MAX_HOPS + 1;
   assert(spi_netdiag_trace_hops(&trace_req, NULL, NULL, &trace_res) == ESP_ERR_INVALID_ARG);
   dns_req.domain[0] = '\0';

@@ -212,6 +212,40 @@ static void test_icmp_reply_parser(void) {
   // Embedded truncation rejected
   assert(!net_diag_proto_parse_icmp_reply(pkt, 48u, &match, &reply));
 
+  // 5. Outer IHL=15 (60B) + embedded IHL=15 (60B) inside TIME_EXC + trailing bytes beyond total_len
+  uint8_t opt_pkt[160];
+  memset(opt_pkt, 0, sizeof(opt_pkt));
+  opt_pkt[0] = 0x4Fu;
+  write_be16(opt_pkt + 2u, 136u);
+  opt_pkt[8] = 64u;
+  opt_pkt[9] = NET_DIAG_IPV4_PROTO_ICMP;
+  memcpy(opt_pkt + 12u, &src, 4u);
+  memcpy(opt_pkt + 16u, &dst, 4u);
+  write_be16(opt_pkt + 10u, net_diag_proto_checksum(opt_pkt, 60u));
+  uint8_t *oic = opt_pkt + 60u;
+  oic[0] = NET_DIAG_ICMP_TYPE_TIME_EXC;
+  oic[1] = 0u;
+  uint8_t *e_ip = oic + 8u;
+  e_ip[0] = 0x4Fu;
+  e_ip[9] = NET_DIAG_IPV4_PROTO_ICMP;
+  memcpy(e_ip + 16u, &src, 4u);
+  uint8_t *e_ic = e_ip + 60u;
+  e_ic[0] = NET_DIAG_ICMP_TYPE_ECHO_REQ;
+  write_be16(e_ic + 4u, 0xBEEFu);
+  write_be16(e_ic + 6u, 7u);
+  write_be16(oic + 2u, net_diag_proto_checksum(oic, 76u));
+  assert(net_diag_proto_parse_icmp_reply(opt_pkt, 136u, &match, &reply));
+  assert(reply.kind == NET_DIAG_ICMP_TIME_EXCEEDED && reply.src_ip_net == src);
+  memset(opt_pkt + 136u, 0xAA, 12u);
+  assert(net_diag_proto_parse_icmp_reply(opt_pkt, 148u, &match, &reply));
+
+  // 6. Reject IHL=4 (0x44) and TIME_EXC invalid code (code=2)
+  opt_pkt[0] = 0x44u;
+  assert(!net_diag_proto_parse_icmp_reply(opt_pkt, 136u, &match, &reply));
+  tlen = build_icmp_error_pkt(pkt, sizeof(pkt), NET_DIAG_ICMP_TYPE_TIME_EXC, 2u);
+  assert(!net_diag_proto_parse_icmp_reply(pkt, tlen, &match, &reply));
+  tlen = build_icmp_error_pkt(pkt, sizeof(pkt), NET_DIAG_ICMP_TYPE_DEST_UNR, 3u);
+
   // 20k deterministic fuzz corpus
   uint8_t fuzz_buf[MAX_PKT_BUF];
   uint32_t seed = 1u;
