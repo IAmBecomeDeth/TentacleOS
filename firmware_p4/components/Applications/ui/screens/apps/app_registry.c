@@ -59,6 +59,7 @@ static void caps_str(uint32_t caps, char *out, size_t cap) {
       {TOS_CAP_CONSOLE, "console"},
       {TOS_CAP_HEADER, "header-spi/gpio"},
       {TOS_CAP_USB_HOST, "usb-host"},
+      {TOS_CAP_NET_DIAG, "net-diag"},
   };
   out[0] = '\0';
   bool any = false;
@@ -293,9 +294,9 @@ void app_registry_launch(const char *file) {
   s_pending_len = len;
   strlcpy(s_pending_name, meta.name, sizeof(s_pending_name)); // identity, for grants
   s_pending_caps = meta.caps;
-  char caps[96];
+  char caps[128];
   caps_str(missing, caps, sizeof(caps));
-  static char msg[176];
+  static char msg[208];
   snprintf(msg, sizeof(msg), "'%s' wants access to:\n%s", disp, caps);
   msgbox_open(LV_SYMBOL_WARNING, msg, "Allow", "Deny", on_consent);
 }

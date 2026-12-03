@@ -129,6 +129,7 @@ extern const tos_lora_api_t tos_lora_api_impl;
 extern const tos_header_api_t tos_header_api_impl;
 extern const tos_usb_host_api_t tos_usb_host_api_impl;
 extern const tos_sdr_api_t tos_sdr_api_impl;
+extern const tos_netdiag_api_t tos_netdiag_api_impl;
 
 static const tos_api_t s_api = {
     .abi_major = TOS_ABI_VERSION_MAJOR,
@@ -157,6 +158,7 @@ static const tos_api_t s_api = {
     .header = &tos_header_api_impl,
     .sdr = &tos_sdr_api_impl,
     .usb_host = &tos_usb_host_api_impl,
+    .netdiag = &tos_netdiag_api_impl,
 };
 
 const tos_api_t *tos_api_get(void) {

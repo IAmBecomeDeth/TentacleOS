@@ -36,6 +36,7 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 #include "tos_usb_host.h"
+#include "tos_netdiag.h"
 
 #ifdef ESP_PLATFORM
 // Firmware build (inside ESP-IDF): use the real types.
@@ -43,8 +44,10 @@ extern "C" {
 #include "host_link_dispatch.h"
 #else
 // Standalone SDK build (app compiled on a PC, no ESP-IDF): self-contained.
-typedef int esp_err_t;
 typedef struct host_link_handler host_link_handler_t; // opaque to apps
+#ifndef TOS_ESP_ERR_TYPES_DEFINED
+#define TOS_ESP_ERR_TYPES_DEFINED
+typedef int esp_err_t;
 // The subset of esp_err.h codes the ABI can return (values match ESP-IDF).
 #define ESP_OK                  0
 #define ESP_FAIL                -1
@@ -57,8 +60,10 @@ typedef struct host_link_handler host_link_handler_t; // opaque to apps
 #define ESP_ERR_TIMEOUT         0x107
 #define ESP_ERR_INVALID_VERSION 0x10A
 #endif
+#endif
 
 #define TOS_ABI_VERSION_MAJOR 1
+// 1.29 = network diagnostics (api->netdiag) & bounded /sdcard/apps_data writes.
 // 1.21 = owned windowed Sub-GHz RX/spectrum sessions and teardown.
 // 1.15 = bounded Sub-GHz spectrum sweep.
 // 1.14 = queued text submission to an already active native LoRa mesh.
@@ -70,7 +75,7 @@ typedef struct host_link_handler host_link_handler_t; // opaque to apps
 // 1.8 = read-only fs subsystem. NOTE: 1.7 was briefly a (removed) IMU subsystem in
 // dev; fs took a fresh minor so a firmware built during the IMU era rejects an
 // fs app at the load gate instead of mismatching its api->fs pointer.
-#define TOS_ABI_VERSION_MINOR 28
+#define TOS_ABI_VERSION_MINOR 29
 // 1.26 = generic USB host sessions and asynchronous transfers.
 // 1.25 = USB SDR spectrum sessions, image refresh and theme colors.
 // 1.24 = reserved external header SPI/GPIO sessions.
@@ -98,9 +103,10 @@ typedef enum {
   TOS_CAP_HID = 1u << 4,      // BadUSB / HID injection
   TOS_CAP_UI = 1u << 5,       // screen / LED / on-device UI
   TOS_CAP_HOSTLINK = 1u << 6, // register companion (host_link) commands
-  TOS_CAP_USB_HOST = 1u << 9, // raw USB host devices and class/vendor requests
-  TOS_CAP_HEADER = 1u << 8,   // raw external header SPI/GPIO access
-  TOS_CAP_CONSOLE = 1u << 7,  // register console commands
+  TOS_CAP_USB_HOST = 1u << 9,  // raw USB host devices and class/vendor requests
+  TOS_CAP_NET_DIAG = 1u << 10, // network diagnostics and USB Ethernet client
+  TOS_CAP_HEADER = 1u << 8,    // raw external header SPI/GPIO access
+  TOS_CAP_CONSOLE = 1u << 7,   // register console commands
 } tos_cap_t;
 
 // --- Device subsystems -----------------------------------------------------
@@ -285,9 +291,9 @@ typedef struct {
 } tos_fs_dirent_t;
 
 /**
- * Read-only filesystem access to the SD card (ABI 1.8). Needs TOS_CAP_FS_READ.
- * Every path must be absolute under "/sdcard" (others are refused). Provides
- * directory listing and streaming file reads; there is no write path.
+ * Filesystem access to the SD card. Reads (list/size/open/read/seek/close, ABI 1.8+)
+ * need TOS_CAP_FS_READ under "/sdcard". Bounded write_file/remove_file (ABI 1.29+)
+ * need TOS_CAP_FS_WRITE and are strictly sandboxed under "/sdcard/apps_data/".
  */
 typedef struct tos_fs_api {
   int (*list)(const char *path, tos_fs_dirent_t *out, int max); ///< entry count, or <0
@@ -296,6 +302,8 @@ typedef struct tos_fs_api {
   int (*read)(void *handle, void *buf, int len);                ///< bytes read, 0=EOF, <0 err
   int (*seek)(void *handle, long offset);                       ///< absolute seek; 0 ok, <0 err
   void (*close)(void *handle);
+  esp_err_t (*write_file)(const char *path, const void *buf, size_t len); ///< ABI 1.29+; fs-write
+  esp_err_t (*remove_file)(const char *path);                             ///< ABI 1.29+; fs-write
 } tos_fs_api_t;
 
 // Native radio contracts. A published table may implement only a subset;
@@ -633,7 +641,7 @@ typedef struct tos_api {
   const tos_wifi_api_t *wifi;
   const tos_ble_api_t *ble;
   const tos_ui_api_t *ui;     ///< on-device screen (minor 5+); needs TOS_CAP_UI
-  const tos_fs_api_t *fs;     ///< read-only SD access (minor 8+); needs TOS_CAP_FS_READ
+  const tos_fs_api_t *fs;     ///< SD access (1.8+ read; 1.29+ bounded apps_data write)
   const tos_nfc_api_t *nfc;   ///< native discovery (minor 10+); needs TOS_CAP_RADIO_RX
   const tos_rfid_api_t *rfid; ///< native LF capture (minor 10+); needs TOS_CAP_RADIO_RX
   const tos_ir_api_t *ir;     ///< decoded infrared (minor 11+); receive/send capabilities
@@ -643,6 +651,7 @@ typedef struct tos_api {
   const tos_header_api_t *header;     ///< external header, minor 24+, TOS_CAP_HEADER
   const tos_sdr_api_t *sdr;           ///< USB RTL-SDR, ABI 1.25, radio-rx capability
   const tos_usb_host_api_t *usb_host; ///< Generic USB host, ABI 1.26.
+  const tos_netdiag_api_t *netdiag;   ///< Network diagnostics, ABI 1.29+; TOS_CAP_NET_DIAG
 } tos_api_t;
 
 /** @brief The shared, const host API table handed to every app at entry. */

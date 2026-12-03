@@ -133,7 +133,7 @@ while (!api->should_stop() && !api->resource_lost()) {
 
 ## 4. The host API (`tos_api_t`)
 
-The full contract is `Service/app_runtime/include/tos_api.h`. ABI version 1.28.
+The full contract is `Service/app_runtime/include/tos_api.h` (and `tos_netdiag.h`). ABI version 1.29.
 
 | Call | Capability | Notes |
 |------|-----------|-------|
@@ -166,8 +166,9 @@ fields. Existing API field offsets remain unchanged.
 | P4 USB | generic control/bulk/interrupt/ISO; specific SDR spectrum | exclusive physical connector; class driver can live in app |
 | P4 external header | SPI plus reserved CS/control pins | no unrestricted board-pin reassignment |
 | P4 radios | IR, Sub-GHz, NFC, LF RFID and LoRa APIs in `tos_api.h` | supported operations differ by subsystem |
-| P4 storage | current `api->fs` listing and read handles | the declared fs-write capability alone does not add a write API |
+| P4 storage | `api->fs` listing/read handles (`fs-read`) and bounded `write_file`/`remove_file` (`fs-write`, ABI 1.29+) | writes and deletes are strictly sandboxed under `/sdcard/apps_data/` (64 KiB max) |
 | C5 Wi-Fi/BLE | existing typed `api->wifi` and `api->ble` operations through SPI | no arbitrary SPI opcode or C5 executable upload |
+| P4/C5 Network diagnostics | `api->netdiag` (ABI 1.29+; `net-diag`) for Wi-Fi STA and USB Ethernet client checks | bounded SPI diagnostics and app-owned USB Ethernet client only; never overrides UI hotspot |
 
 This is an extensible ABI, not an export of all ESP-IDF symbols. Features absent
 from the public interfaces (for example general UART/I2C, arbitrary C5 execution,
@@ -234,7 +235,7 @@ call re-checks the grant. An ungranted call returns an error, it does not crash.
 | Bit | Name | Grants |
 |----:|------|--------|
 | `0x01` | `fs-read` | read files |
-| `0x02` | `fs-write` | write files |
+| `0x02` | `fs-write` | write and remove files under `/sdcard/apps_data/` (ABI 1.29+) |
 | `0x04` | `radio-tx` | WiFi/BT/SubGHz/LoRa/IR transmit |
 | `0x08` | `radio-rx` | radio receive |
 | `0x10` | `hid` | BadUSB / HID injection |
@@ -243,6 +244,7 @@ call re-checks the grant. An ungranted call returns an error, it does not crash.
 | `0x80` | `console` | register console commands |
 | `0x100` | `header-spi/gpio` | reserved external header SPI and control pins |
 | `0x200` | `usb-host` | generic USB devices, class/vendor control and data transfers |
+| `0x400` | `net-diag` | network diagnostics over Wi-Fi/USB Ethernet and USB Ethernet client lifecycle |
 
 Pass the OR of the bits your app uses as `--caps` when packing (§6). Request the
 minimum: the consent prompt shows exactly what you ask for.
@@ -883,3 +885,52 @@ apps must reject invalid sizes before allocating/rendering. This applies to reta
 widgets; retained image validation uses the same active display bounds, including
 landscape images wider than 240 pixels. It does not change the legacy direct-canvas
 contract.
+
+## ABI 1.29: Network diagnostics and bounded app storage
+
+ABI 1.29 appends `api->netdiag` (`const tos_netdiag_api_t *`, defined in
+`Service/app_runtime/include/tos_netdiag.h`) and two bounded storage operations
+at the end of `api->fs` (`write_file` and `remove_file`). All existing ABI 1.0–1.28
+field offsets remain unchanged.
+
+### `api->netdiag` (`TOS_CAP_NET_DIAG`, `0x400`)
+
+Every `tos_netdiag_api_t` entry enforces in order:
+
+1. Bound app task with `TOS_CAP_NET_DIAG` granted — otherwise returns `ESP_ERR_NOT_SUPPORTED`.
+2. `api->should_stop() == 0` — otherwise returns `ESP_ERR_INVALID_STATE`.
+3. Argument / range validation — otherwise returns `ESP_ERR_INVALID_ARG`.
+
+All `uint32_t` IPv4 fields in `tos_netdiag.h` are in **network byte order**.
+
+| Call | Purpose | Notes |
+|---|---|---|
+| `eth_client_start()` | Start USB Ethernet client mode | Fails with `ESP_ERR_INVALID_STATE` if another task or UI hotspot owns USB Ethernet |
+| `eth_client_stop()` | Stop app-owned USB Ethernet client | Only succeeds for the owning app task; never stops the UI hotspot |
+| `get_if_info(iface, &out_info)` | Query link, MAC, IP/mask/GW, DHCP, DNS1/2, MTU | Populates `eth_state` / `eth_error` from P4 `ethernet_share` for `TOS_NETDIAG_IF_USB_ETH` |
+| `ping(&cfg, &out_res)` | ICMP echo ping over `WIFI_STA` or `USB_ETH` | Aborts and cancels C5 job if `should_stop()` goes non-zero |
+| `discover_hops(&cfg, &out_res)` | TTL-limited hop discovery (`1..8` hops) | Identifies 1st-hop gateway, 2nd-hop modem, and external responder |
+| `dns_lookup(&cfg, &out_res)` | UDP-53 A-record query to an explicit DNS IP | Compares DHCP/configured DNS vs public DNS (`1.1.1.1`, `8.8.8.8`) |
+| `probe_pmtu(&cfg, &out_res)` | DF-bit Path MTU binary search | Reports discovered `pmtu`, `if_mtu`, `frag_needed_mtu`, `probes_sent` |
+
+On app bind, rebind, unbind, normal exit, or force-kill (`appstop`), `tos_app_ctx`
+calls `tos_api_netdiag_cancel_owner(task)` to stop any app-owned USB Ethernet client
+session and cancel any in-flight C5 diagnostic job.
+
+### `api->fs->write_file` & `api->fs->remove_file` (`TOS_CAP_FS_WRITE`, `0x02`)
+
+`fs->write_file(path, buf, len)` and `fs->remove_file(path)` require a bound app
+task with `TOS_CAP_FS_WRITE` (`ESP_ERR_NOT_SUPPORTED` otherwise) and
+`should_stop() == 0` (`ESP_ERR_INVALID_STATE` otherwise). Both operations are
+strictly sandboxed under `/sdcard/apps_data/`:
+
+- Paths outside `/sdcard/apps_data/` (including `/sdcard/apps_data` itself,
+  `/sdcard/apps_data_evil/...`, `/sdcard/config/...`), `.` / `..` segments, `//`,
+  trailing `/`, `\\`, and symlinks on any path component are rejected with
+  `ESP_ERR_INVALID_ARG`.
+- `write_file` caps payloads at `64 KiB` (`ESP_ERR_INVALID_SIZE` if exceeded),
+  auto-creates `/sdcard/apps_data` and intermediate subdirectories, rejects
+  overwriting directories or symlinks, and writes atomically via `<path>.tmp`.
+- `remove_file` removes regular files under `/sdcard/apps_data/` (rejects
+  directories/symlinks with `ESP_ERR_INVALID_ARG` and missing targets with
+  `ESP_ERR_NOT_FOUND`).
