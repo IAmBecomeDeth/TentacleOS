@@ -50,12 +50,9 @@ spi_status_t net_diag_job_validate_req(spi_id_t cmd,
         return SPI_STATUS_INVALID_ARG;
       }
       memcpy(&out_req->u.ping, payload, sizeof(out_req->u.ping));
-      if (out_req->u.ping.if_id >= SPI_NETDIAG_IF_COUNT ||
-          out_req->u.ping.count == 0u ||
-          out_req->u.ping.reserved != 0u ||
-          out_req->u.ping.target_ip == 0u ||
-          out_req->u.ping.size > NET_DIAG_JOB_PING_MAX_SIZE ||
-          out_req->u.ping.timeout_ms == 0u) {
+      if (out_req->u.ping.if_id >= SPI_NETDIAG_IF_COUNT || out_req->u.ping.count == 0u ||
+          out_req->u.ping.reserved != 0u || out_req->u.ping.target_ip == 0u ||
+          out_req->u.ping.size > NET_DIAG_JOB_PING_MAX_SIZE || out_req->u.ping.timeout_ms == 0u) {
         return SPI_STATUS_INVALID_ARG;
       }
       return SPI_STATUS_OK;
@@ -65,10 +62,8 @@ spi_status_t net_diag_job_validate_req(spi_id_t cmd,
         return SPI_STATUS_INVALID_ARG;
       }
       memcpy(&out_req->u.trace, payload, sizeof(out_req->u.trace));
-      if (out_req->u.trace.if_id >= SPI_NETDIAG_IF_COUNT ||
-          out_req->u.trace.max_hops == 0u ||
-          out_req->u.trace.max_hops > SPI_NETDIAG_MAX_HOPS ||
-          out_req->u.trace.target_ip == 0u ||
+      if (out_req->u.trace.if_id >= SPI_NETDIAG_IF_COUNT || out_req->u.trace.max_hops == 0u ||
+          out_req->u.trace.max_hops > SPI_NETDIAG_MAX_HOPS || out_req->u.trace.target_ip == 0u ||
           out_req->u.trace.timeout_ms == 0u) {
         return SPI_STATUS_INVALID_ARG;
       }
@@ -79,10 +74,8 @@ spi_status_t net_diag_job_validate_req(spi_id_t cmd,
         return SPI_STATUS_INVALID_ARG;
       }
       memcpy(&out_req->u.dns, payload, sizeof(out_req->u.dns));
-      if (out_req->u.dns.if_id >= SPI_NETDIAG_IF_COUNT ||
-          out_req->u.dns.reserved != 0u ||
-          out_req->u.dns.dns_server_ip == 0u ||
-          out_req->u.dns.timeout_ms == 0u ||
+      if (out_req->u.dns.if_id >= SPI_NETDIAG_IF_COUNT || out_req->u.dns.reserved != 0u ||
+          out_req->u.dns.dns_server_ip == 0u || out_req->u.dns.timeout_ms == 0u ||
           out_req->u.dns.domain[0] == '\0' ||
           memchr(out_req->u.dns.domain, '\0', sizeof(out_req->u.dns.domain)) == NULL) {
         return SPI_STATUS_INVALID_ARG;
@@ -94,12 +87,9 @@ spi_status_t net_diag_job_validate_req(spi_id_t cmd,
         return SPI_STATUS_INVALID_ARG;
       }
       memcpy(&out_req->u.pmtu, payload, sizeof(out_req->u.pmtu));
-      if (out_req->u.pmtu.if_id >= SPI_NETDIAG_IF_COUNT ||
-          out_req->u.pmtu.reserved != 0u ||
-          out_req->u.pmtu.target_ip == 0u ||
-          out_req->u.pmtu.timeout_ms == 0u ||
-          out_req->u.pmtu.min_mtu == 0u ||
-          out_req->u.pmtu.max_mtu < NET_DIAG_PMTU_HEADER_FLOOR ||
+      if (out_req->u.pmtu.if_id >= SPI_NETDIAG_IF_COUNT || out_req->u.pmtu.reserved != 0u ||
+          out_req->u.pmtu.target_ip == 0u || out_req->u.pmtu.timeout_ms == 0u ||
+          out_req->u.pmtu.min_mtu == 0u || out_req->u.pmtu.max_mtu < NET_DIAG_PMTU_HEADER_FLOOR ||
           out_req->u.pmtu.max_mtu < out_req->u.pmtu.min_mtu) {
         return SPI_STATUS_INVALID_ARG;
       }
@@ -170,8 +160,7 @@ void net_diag_job_mgr_abort_start(net_diag_job_mgr_t *mgr, uint32_t job_id, int3
   }
 
   lock_mgr(mgr);
-  if (mgr->has_job &&
-      mgr->current.job_id == job_id &&
+  if (mgr->has_job && mgr->current.job_id == job_id &&
       mgr->current.state == SPI_NETDIAG_JOB_RUNNING) {
     mgr->current.state = SPI_NETDIAG_JOB_ERROR;
     mgr->current.error = (err != 0) ? err : -1;
@@ -246,8 +235,7 @@ void net_diag_job_mgr_finish(net_diag_job_mgr_t *mgr,
   }
 
   lock_mgr(mgr);
-  if (mgr->has_job &&
-      mgr->current.job_id == job_id &&
+  if (mgr->has_job && mgr->current.job_id == job_id &&
       mgr->current.state == SPI_NETDIAG_JOB_RUNNING) {
     uint16_t cmd = mgr->current.cmd;
     bool cancelled = mgr->is_cancel_requested;

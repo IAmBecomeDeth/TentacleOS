@@ -100,9 +100,9 @@ typedef enum {
   TOS_CAP_FS_WRITE = 1u << 1,
   TOS_CAP_RADIO_TX = 1u << 2, // WiFi/BT/SubGHz/LoRa/IR transmit
   TOS_CAP_RADIO_RX = 1u << 3,
-  TOS_CAP_HID = 1u << 4,      // BadUSB / HID injection
-  TOS_CAP_UI = 1u << 5,       // screen / LED / on-device UI
-  TOS_CAP_HOSTLINK = 1u << 6, // register companion (host_link) commands
+  TOS_CAP_HID = 1u << 4,       // BadUSB / HID injection
+  TOS_CAP_UI = 1u << 5,        // screen / LED / on-device UI
+  TOS_CAP_HOSTLINK = 1u << 6,  // register companion (host_link) commands
   TOS_CAP_USB_HOST = 1u << 9,  // raw USB host devices and class/vendor requests
   TOS_CAP_NET_DIAG = 1u << 10, // network diagnostics and USB Ethernet client
   TOS_CAP_HEADER = 1u << 8,    // raw external header SPI/GPIO access

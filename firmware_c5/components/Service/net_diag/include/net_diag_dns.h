@@ -64,10 +64,8 @@ bool net_diag_dns_is_valid_domain(const char *domain);
  * @param out_cap  Destination buffer capacity in bytes.
  * @return Encoded query length in bytes, or 0 on invalid domain/capacity.
  */
-size_t net_diag_dns_encode_query(uint16_t tx_id,
-                                 const char *domain,
-                                 uint8_t *out_buf,
-                                 size_t out_cap);
+size_t
+net_diag_dns_encode_query(uint16_t tx_id, const char *domain, uint8_t *out_buf, size_t out_cap);
 
 /**
  * @brief Decode an RFC 1035 DNS response and extract IPv4 A records.

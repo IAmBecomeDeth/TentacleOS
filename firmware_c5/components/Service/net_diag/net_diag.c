@@ -86,8 +86,8 @@ esp_err_t net_diag_init(void) {
   };
   net_diag_job_mgr_init(&s_job_mgr, &locks);
 
-  s_worker_stack = (StackType_t *)heap_caps_malloc(
-      NET_DIAG_WORKER_STACK_SIZE * sizeof(StackType_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  s_worker_stack = (StackType_t *)heap_caps_malloc(NET_DIAG_WORKER_STACK_SIZE * sizeof(StackType_t),
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (s_worker_stack == NULL) {
     ESP_LOGE(TAG, "Failed to allocate worker stack in PSRAM");
     ret = ESP_ERR_NO_MEM;

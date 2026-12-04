@@ -231,8 +231,7 @@ bool net_diag_proto_parse_icmp_reply(const uint8_t *rx_buf,
   }
 
   if (type == NET_DIAG_ICMP_TYPE_TIME_EXC || type == NET_DIAG_ICMP_TYPE_DEST_UNR) {
-    if (type == NET_DIAG_ICMP_TYPE_TIME_EXC &&
-        code != TIME_EXC_TTL_TRANSIT &&
+    if (type == NET_DIAG_ICMP_TYPE_TIME_EXC && code != TIME_EXC_TTL_TRANSIT &&
         code != TIME_EXC_FRAG_REASSM) {
       return false;
     }
@@ -246,10 +245,8 @@ bool net_diag_proto_parse_icmp_reply(const uint8_t *rx_buf,
 bool net_diag_proto_is_private_ip(uint32_t ip_net_order) {
   uint8_t b[IPV4_ADDR_BYTES] = {0};
   memcpy(b, &ip_net_order, sizeof(b));
-  uint32_t host = ((uint32_t)b[0] << IPV4_SHIFT_B0) |
-                  ((uint32_t)b[1] << IPV4_SHIFT_B1) |
-                  ((uint32_t)b[2] << IPV4_SHIFT_B2) |
-                  (uint32_t)b[3];
+  uint32_t host = ((uint32_t)b[0] << IPV4_SHIFT_B0) | ((uint32_t)b[1] << IPV4_SHIFT_B1) |
+                  ((uint32_t)b[2] << IPV4_SHIFT_B2) | (uint32_t)b[3];
 
   if ((host & RFC1918_10_MASK) == RFC1918_10_NET) {
     return true; // 10.0.0.0/8 (RFC 1918)

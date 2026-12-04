@@ -72,10 +72,8 @@ esp_err_t spi_netdiag_get_if_info(uint8_t if_id, spi_netdiag_if_info_t *out_info
   return ESP_OK;
 }
 
-esp_err_t spi_netdiag_start_job(spi_id_t cmd,
-                                const void *req,
-                                uint8_t req_len,
-                                uint32_t *out_job_id) {
+esp_err_t
+spi_netdiag_start_job(spi_id_t cmd, const void *req, uint8_t req_len, uint32_t *out_job_id) {
   if (!is_valid_job_cmd(cmd) || req == NULL || req_len == 0 || out_job_id == NULL) {
     return ESP_ERR_INVALID_ARG;
   }

@@ -23,10 +23,8 @@ bool net_diag_pmtu_init(net_diag_pmtu_state_t *out_state, const net_diag_pmtu_cf
   if (out_state == NULL || cfg == NULL) {
     return false;
   }
-  if (cfg->min_mtu == 0u ||
-      cfg->max_mtu < NET_DIAG_PMTU_HEADER_FLOOR ||
-      cfg->min_mtu > cfg->max_mtu ||
-      cfg->if_mtu < NET_DIAG_PMTU_HEADER_FLOOR) {
+  if (cfg->min_mtu == 0u || cfg->max_mtu < NET_DIAG_PMTU_HEADER_FLOOR ||
+      cfg->min_mtu > cfg->max_mtu || cfg->if_mtu < NET_DIAG_PMTU_HEADER_FLOOR) {
     return false;
   }
 

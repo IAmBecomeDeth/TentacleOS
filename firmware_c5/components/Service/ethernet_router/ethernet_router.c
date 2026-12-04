@@ -380,10 +380,8 @@ spi_status_t ethernet_router_execute(
     s_rx_offset = 0;
     s_tx_offset = 0;
     s_tx_seq = 0;
-    s_status = (spi_ethernet_status_t){.token = token,
-                                       .state = SPI_ETHERNET_STATE_DHCP,
-                                       .mode = s_start.mode,
-                                       .link_up = 1};
+    s_status = (spi_ethernet_status_t){
+        .token = token, .state = SPI_ETHERNET_STATE_DHCP, .mode = s_start.mode, .link_up = 1};
     memcpy(s_status.mac, s_start.mac, SPI_ETHERNET_MAC_SIZE);
     if (is_hotspot) {
       wifi_config_t ap_config;

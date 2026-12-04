@@ -78,17 +78,14 @@ bool net_diag_dns_is_valid_domain(const char *domain) {
   return label_len > 0u && label_len <= NET_DIAG_DNS_LABEL_MAX;
 }
 
-size_t net_diag_dns_encode_query(uint16_t tx_id,
-                                 const char *domain,
-                                 uint8_t *out_buf,
-                                 size_t out_cap) {
+size_t
+net_diag_dns_encode_query(uint16_t tx_id, const char *domain, uint8_t *out_buf, size_t out_cap) {
   if (out_buf == NULL || !net_diag_dns_is_valid_domain(domain)) {
     return 0;
   }
 
   size_t dom_len = bounded_strlen(domain, NET_DIAG_DNS_DOMAIN_MAX);
-  size_t needed =
-      NET_DIAG_DNS_HDR_LEN + dom_len + DNS_QNAME_OVERHEAD + DNS_QUESTION_TAIL;
+  size_t needed = NET_DIAG_DNS_HDR_LEN + dom_len + DNS_QNAME_OVERHEAD + DNS_QUESTION_TAIL;
   if (out_cap < needed) {
     return 0;
   }
@@ -168,10 +165,8 @@ bool net_diag_dns_decode_response(const uint8_t *rx_buf,
     if (rdlen > rx_len - offset) {
       return false;
     }
-    if (rr_type == NET_DIAG_DNS_TYPE_A &&
-        rr_class == NET_DIAG_DNS_CLASS_IN &&
-        rdlen == DNS_IPV4_LEN &&
-        out_reply->addr_count < NET_DIAG_DNS_ADDRS_MAX) {
+    if (rr_type == NET_DIAG_DNS_TYPE_A && rr_class == NET_DIAG_DNS_CLASS_IN &&
+        rdlen == DNS_IPV4_LEN && out_reply->addr_count < NET_DIAG_DNS_ADDRS_MAX) {
       memcpy(&out_reply->addrs_net[out_reply->addr_count], rx_buf + offset, DNS_IPV4_LEN);
       out_reply->addr_count++;
     }

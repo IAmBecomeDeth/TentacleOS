@@ -190,8 +190,7 @@ typedef struct tos_netdiag_api {
   esp_err_t (*eth_client_stop)(void);
   esp_err_t (*get_if_info)(tos_netdiag_if_t iface, tos_netdiag_if_info_t *out_info);
   esp_err_t (*ping)(const tos_netdiag_ping_cfg_t *cfg, tos_netdiag_ping_res_t *out_res);
-  esp_err_t (*discover_hops)(const tos_netdiag_trace_cfg_t *cfg,
-                             tos_netdiag_trace_res_t *out_res);
+  esp_err_t (*discover_hops)(const tos_netdiag_trace_cfg_t *cfg, tos_netdiag_trace_res_t *out_res);
   esp_err_t (*dns_lookup)(const tos_netdiag_dns_cfg_t *cfg, tos_netdiag_dns_res_t *out_res);
   esp_err_t (*probe_pmtu)(const tos_netdiag_pmtu_cfg_t *cfg, tos_netdiag_pmtu_res_t *out_res);
 } tos_netdiag_api_t;

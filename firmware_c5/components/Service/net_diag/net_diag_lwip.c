@@ -369,8 +369,8 @@ static err_t lwip_raw_send_df_cb(struct tcpip_api_call_data *call_data) {
   if (err == ERR_OK) {
     ip_addr_t dst_addr;
     ip_addr_t src_addr;
-    ip_addr_set_ip4_u32(&dst_addr, msg->dst_ip_net);
-    ip_addr_set_ip4_u32(&src_addr, msg->src_ip_net);
+    ip_addr_set_ip4_u32_val(dst_addr, msg->dst_ip_net);
+    ip_addr_set_ip4_u32_val(src_addr, msg->src_ip_net);
     err = raw_sendto_if_src(pcb, p, &dst_addr, netif, &src_addr);
   }
 
@@ -491,8 +491,7 @@ static esp_err_t run_ping(const spi_netdiag_ping_req_t *req,
     goto cleanup;
   }
 
-  uint16_t payload_len =
-      (req->size > 0u) ? req->size : (uint16_t)NET_DIAG_PING_DEFAULT_PAYLOAD;
+  uint16_t payload_len = (req->size > 0u) ? req->size : (uint16_t)NET_DIAG_PING_DEFAULT_PAYLOAD;
   if (payload_len > NET_DIAG_PING_MAX_PAYLOAD) {
     payload_len = NET_DIAG_PING_MAX_PAYLOAD;
   }
@@ -705,8 +704,7 @@ static esp_err_t run_trace_hops(const spi_netdiag_trace_req_t *req,
     }
   }
 
-  out_res->status =
-      (out_res->target_reached != 0u || any_hop_responded) ? ESP_OK : ESP_ERR_TIMEOUT;
+  out_res->status = (out_res->target_reached != 0u || any_hop_responded) ? ESP_OK : ESP_ERR_TIMEOUT;
   ret = ESP_OK;
 
 cleanup:
@@ -746,8 +744,7 @@ static esp_err_t run_dns_query(const spi_netdiag_dns_req_t *req,
   }
 
   uint16_t tx_id = (uint16_t)(esp_random() & NET_DIAG_ICMP_ID_MASK);
-  size_t query_len =
-      net_diag_dns_encode_query(tx_id, req->domain, tx_buf, NET_DIAG_DNS_PACKET_MAX);
+  size_t query_len = net_diag_dns_encode_query(tx_id, req->domain, tx_buf, NET_DIAG_DNS_PACKET_MAX);
   if (query_len == 0u) {
     ret = ESP_ERR_INVALID_ARG;
     goto cleanup;
@@ -813,10 +810,8 @@ static esp_err_t run_dns_query(const spi_netdiag_dns_req_t *req,
       goto cleanup;
     }
 
-    if (from_len < (socklen_t)sizeof(from) ||
-        from.sin_family != AF_INET ||
-        from.sin_addr.s_addr != req->dns_server_ip ||
-        from.sin_port != htons(NET_DIAG_DNS_PORT)) {
+    if (from_len < (socklen_t)sizeof(from) || from.sin_family != AF_INET ||
+        from.sin_addr.s_addr != req->dns_server_ip || from.sin_port != htons(NET_DIAG_DNS_PORT)) {
       continue;
     }
 
@@ -921,8 +916,7 @@ static esp_err_t run_pmtu_probe(const spi_netdiag_pmtu_req_t *req,
     net_diag_wait_cfg_t wcfg = {
         .fd = sock_fd,
         .if_id = req->if_id,
-        .deadline_us =
-            esp_timer_get_time() + (int64_t)req->timeout_ms * NET_DIAG_US_PER_MS,
+        .deadline_us = esp_timer_get_time() + (int64_t)req->timeout_ms * NET_DIAG_US_PER_MS,
         .ctx = ctx,
     };
     net_diag_icmp_match_t match = {

@@ -217,6 +217,7 @@ static inline void ip_addr_set_ip4_u32(ip_addr_t *dst, uint32_t val) {
     dst->u_addr.ip4.addr = val;
   }
 }
+#define ip_addr_set_ip4_u32_val(dst, val) ip_addr_set_ip4_u32(&(dst), (val))
 """,
     "lwip/ip.h": r"""
 #pragma once

@@ -115,10 +115,8 @@ void tos_api_netdiag_cancel_owner(void *task) {
     portEXIT_CRITICAL(&s_lock);
   }
   if (cancel_job_id != 0) {
-    ESP_LOGI(TAG,
-             "Cancelling owned netdiag job %lu for task %p",
-             (unsigned long)cancel_job_id,
-             task);
+    ESP_LOGI(
+        TAG, "Cancelling owned netdiag job %lu for task %p", (unsigned long)cancel_job_id, task);
     (void)spi_netdiag_cancel(cancel_job_id);
   }
 }
@@ -154,9 +152,8 @@ static esp_err_t release_cancelled_eth_start(void *self, uint32_t start_seq) {
   if (s_eth_owner == self) {
     s_eth_owner = NULL;
   }
-  if (s_eth_owner == NULL &&
-      (s_eth_starting_owner == NULL ||
-       (s_eth_starting_owner == self && s_eth_start_seq == start_seq))) {
+  if (s_eth_owner == NULL && (s_eth_starting_owner == NULL ||
+                              (s_eth_starting_owner == self && s_eth_start_seq == start_seq))) {
     s_eth_stopping_count++;
     should_stop_eth = true;
   }
@@ -291,8 +288,8 @@ static esp_err_t nd_eth_client_start(void) {
 
   if (ret == ESP_OK) {
     portENTER_CRITICAL(&s_lock);
-    bool is_cancelled = (s_eth_starting_owner != self || s_eth_start_seq != my_start_seq ||
-                         s_eth_start_cancel_req);
+    bool is_cancelled =
+        (s_eth_starting_owner != self || s_eth_start_seq != my_start_seq || s_eth_start_cancel_req);
     if (!is_cancelled) {
       s_eth_owner = self;
       s_eth_starting_owner = NULL;
@@ -597,8 +594,7 @@ static esp_err_t nd_probe_pmtu(const tos_netdiag_pmtu_cfg_t *cfg, tos_netdiag_pm
       .cmd = SPI_ID_NETDIAG_PMTU_PROBE,
       .req = &req,
       .req_len = (uint8_t)sizeof(req),
-      .max_wait_ms =
-          NETDIAG_PMTU_MAX_STEPS * (uint32_t)cfg->timeout_ms + SPI_TIMEOUT_NETDIAG_MS,
+      .max_wait_ms = NETDIAG_PMTU_MAX_STEPS * (uint32_t)cfg->timeout_ms + SPI_TIMEOUT_NETDIAG_MS,
   };
   spi_netdiag_status_t status = {0};
   ret = run_app_job(&desc, &status);
