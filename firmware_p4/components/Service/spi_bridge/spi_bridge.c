@@ -780,6 +780,7 @@ uint32_t spi_bridge_get_timeout(spi_id_t id) {
     case SPI_ID_NETDIAG_PMTU_PROBE:
     case SPI_ID_NETDIAG_STATUS:
     case SPI_ID_NETDIAG_CANCEL:
+    case SPI_ID_NETDIAG_UDP_SEND:
       return SPI_TIMEOUT_NETDIAG_MS;
     default:
       return SPI_TIMEOUT_DEFAULT_MS;

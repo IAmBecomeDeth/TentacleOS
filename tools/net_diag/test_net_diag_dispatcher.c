@@ -211,6 +211,21 @@ bool net_diag_is_busy(void) {
   return net_diag_job_mgr_is_busy(&s_mgr);
 }
 
+spi_status_t net_diag_udp_send(const uint8_t *payload,
+                               uint8_t len,
+                               uint8_t *out_resp_payload,
+                               uint8_t *out_resp_len) {
+  (void)payload;
+  (void)len;
+  if (out_resp_payload == NULL || out_resp_len == NULL) {
+    return SPI_STATUS_INVALID_ARG;
+  }
+  spi_netdiag_udp_send_res_t res = {.errno_val = 0, .bytes_sent = 4u, .reserved = 0u};
+  memcpy(out_resp_payload, &res, sizeof(res));
+  *out_resp_len = (uint8_t)sizeof(res);
+  return SPI_STATUS_OK;
+}
+
 static spi_status_t dispatch(spi_id_t id,
                              const void *payload,
                              uint8_t len,

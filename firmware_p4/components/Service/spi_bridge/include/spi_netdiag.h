@@ -21,6 +21,7 @@ extern "C" {
 #endif
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -30,6 +31,14 @@ extern "C" {
 typedef bool (*spi_netdiag_abort_cb_t)(void *ctx);
 
 esp_err_t spi_netdiag_get_if_info(uint8_t if_id, spi_netdiag_if_info_t *out_info);
+
+esp_err_t spi_netdiag_udp_send(uint8_t if_id,
+                               uint32_t dst_ip_be,
+                               uint16_t dst_port,
+                               const void *data,
+                               size_t len,
+                               uint32_t flags,
+                               spi_netdiag_udp_send_res_t *out_res);
 
 esp_err_t
 spi_netdiag_start_job(spi_id_t cmd, const void *req, uint8_t req_len, uint32_t *out_job_id);

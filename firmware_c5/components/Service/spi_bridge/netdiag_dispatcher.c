@@ -39,6 +39,10 @@ spi_status_t netdiag_dispatcher_execute(const netdiag_dispatcher_req_t *req) {
     return SPI_STATUS_INVALID_ARG;
   }
 
+  if (req->id == SPI_ID_NETDIAG_UDP_SEND) {
+    return net_diag_udp_send(req->payload, req->len, req->out_payload, req->out_len);
+  }
+
   net_diag_job_req_t parsed = {0};
   spi_status_t vstatus = net_diag_job_validate_req(req->id, req->payload, req->len, &parsed);
   if (vstatus != SPI_STATUS_OK) {

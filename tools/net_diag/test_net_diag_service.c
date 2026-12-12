@@ -43,6 +43,19 @@
 #include "net_diag.h"
 #include "net_diag_dns.h"
 #include "net_diag_lwip.h"
+
+spi_status_t net_diag_udp_send(const uint8_t *payload,
+                               uint8_t len,
+                               uint8_t *out_resp_payload,
+                               uint8_t *out_resp_len) {
+  (void)payload;
+  (void)len;
+  (void)out_resp_payload;
+  if (out_resp_len != NULL) {
+    *out_resp_len = 0;
+  }
+  return SPI_STATUS_UNSUPPORTED;
+}
 #include "net_diag_proto.h"
 #include "netdiag_dispatcher.h"
 #include "wifi_service.h"

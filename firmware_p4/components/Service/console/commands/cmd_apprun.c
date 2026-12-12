@@ -46,6 +46,7 @@ static void print_caps(uint32_t caps) {
       {TOS_CAP_HEADER, "header-spi/gpio"},
       {TOS_CAP_USB_HOST, "usb-host"},
       {TOS_CAP_NET_DIAG, "net-diag"},
+      {TOS_CAP_NET, "net"},
   };
   bool any = false;
   for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {

@@ -46,6 +46,9 @@ int main(void) {
   assert(SPI_ID_NETDIAG_PMTU_PROBE == SPI_CMD(SPI_CAT_NETDIAG, 0x05));
   assert(SPI_ID_NETDIAG_STATUS == SPI_CMD(SPI_CAT_NETDIAG, 0x06));
   assert(SPI_ID_NETDIAG_CANCEL == SPI_CMD(SPI_CAT_NETDIAG, 0x07));
+  assert(SPI_ID_NETDIAG_UDP_SEND == SPI_CMD(SPI_CAT_NETDIAG, 0x08));
+  assert(SPI_NETDIAG_UDP_FLAG_BROADCAST == 0x01u);
+  assert(SPI_NETDIAG_UDP_MAX_PAYLOAD == 240u);
 
   assert(SPI_ETHERNET_MODE_HOTSPOT == 0);
   assert(SPI_ETHERNET_MODE_CLIENT == 1);
@@ -74,6 +77,17 @@ int main(void) {
   assert(sizeof(spi_netdiag_job_req_t) == 4);
   assert(sizeof(spi_netdiag_status_t) == 116);
   assert(sizeof(spi_netdiag_status_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE));
+  assert(sizeof(spi_netdiag_udp_send_req_t) == 10);
+  assert(sizeof(spi_netdiag_udp_send_req_t) + SPI_NETDIAG_UDP_MAX_PAYLOAD <= SPI_MAX_PAYLOAD);
+  assert(sizeof(spi_netdiag_udp_send_res_t) == 8);
+  assert(sizeof(spi_netdiag_udp_send_res_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE));
+
+  spi_netdiag_udp_send_req_t zero_udp = {0};
+  assert(zero_udp.if_id == 0);
+  assert(zero_udp.flags == 0);
+  assert(zero_udp.dst_port == 0);
+  assert(zero_udp.dst_ip == 0);
+  assert(zero_udp.payload_len == 0);
 
   puts("PASS: spi_protocol.h twin equality, bounds, and zero-init defaults verified");
   return 0;

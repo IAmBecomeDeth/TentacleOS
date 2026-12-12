@@ -66,6 +66,7 @@ idf_component_register(SRCS
   "net_diag/net_diag_pmtu.c"
   "net_diag/net_diag_job.c"
   "net_diag/net_diag_lwip.c"
+  "net_diag/net_diag_udp.c"
   "net_diag/net_diag.c"
   ${SPI_BRIDGE_SRCS}
   ${SD_CARD_SRCS}

@@ -97,6 +97,23 @@ esp_err_t net_diag_cancel(uint32_t job_id);
  */
 bool net_diag_is_busy(void);
 
+/**
+ * @brief Send one bounded IPv4 UDP datagram bound to the selected interface.
+ *
+ * Synchronous; validates request framing, enforces explicit broadcast flag for
+ * 255.255.255.255, and binds egress to the selected netif + local IP.
+ *
+ * @param payload           SPI_ID_NETDIAG_UDP_SEND request header + datagram payload.
+ * @param len               Total request length in bytes.
+ * @param out_resp_payload  Output buffer for spi_netdiag_udp_send_res_t.
+ * @param out_resp_len      Output response byte count.
+ * @return SPI status code indicating dispatch outcome.
+ */
+spi_status_t net_diag_udp_send(const uint8_t *payload,
+                               uint8_t len,
+                               uint8_t *out_resp_payload,
+                               uint8_t *out_resp_len);
+
 #ifdef __cplusplus
 }
 #endif

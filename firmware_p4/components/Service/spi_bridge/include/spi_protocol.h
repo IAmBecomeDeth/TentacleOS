@@ -187,6 +187,7 @@ typedef enum {
   SPI_ID_NETDIAG_PMTU_PROBE = SPI_CMD(SPI_CAT_NETDIAG, 0x05),
   SPI_ID_NETDIAG_STATUS = SPI_CMD(SPI_CAT_NETDIAG, 0x06),
   SPI_ID_NETDIAG_CANCEL = SPI_CMD(SPI_CAT_NETDIAG, 0x07),
+  SPI_ID_NETDIAG_UDP_SEND = SPI_CMD(SPI_CAT_NETDIAG, 0x08),
   SPI_ID_MQTT_CONFIG = SPI_CMD(SPI_CAT_MQTT, 0x01),
   SPI_ID_MQTT_START = SPI_CMD(SPI_CAT_MQTT, 0x02),
   SPI_ID_MQTT_STOP = SPI_CMD(SPI_CAT_MQTT, 0x03),
@@ -1059,7 +1060,9 @@ static inline void spi_transport_seal(uint8_t *packet,
                                    .frame_size = frame_size,
                                    .master_session = master,
                                    .slave_session = slave,
-                                   .sequence = sequence};
+                                   .sequence = sequence,
+                                   .crc = 0,
+                                   .reserved = 0};
   memcpy(packet, &header, sizeof(header));
   header.crc = spi_transport_crc(packet, frame_size);
   memcpy(packet, &header, sizeof(header));
@@ -1469,9 +1472,11 @@ typedef struct {
 } __attribute__((packed)) spi_host_status_t;
 
 // Network diagnostics (SPI_CAT_NETDIAG = 0x16)
-#define SPI_NETDIAG_MAX_HOPS      8
-#define SPI_NETDIAG_DOMAIN_MAX    64
-#define SPI_NETDIAG_DNS_ADDRS_MAX 4
+#define SPI_NETDIAG_MAX_HOPS           8
+#define SPI_NETDIAG_DOMAIN_MAX         64
+#define SPI_NETDIAG_DNS_ADDRS_MAX      4
+#define SPI_NETDIAG_UDP_FLAG_BROADCAST 0x01u
+#define SPI_NETDIAG_UDP_MAX_PAYLOAD    240u
 
 typedef enum {
   SPI_NETDIAG_IF_WIFI_STA = 0,
@@ -1613,6 +1618,20 @@ typedef struct __attribute__((packed)) {
   } result;
 } spi_netdiag_status_t;
 
+typedef struct __attribute__((packed)) {
+  uint8_t if_id;
+  uint8_t flags;
+  uint16_t dst_port;
+  uint32_t dst_ip;
+  uint16_t payload_len;
+} spi_netdiag_udp_send_req_t;
+
+typedef struct __attribute__((packed)) {
+  int32_t errno_val;
+  uint16_t bytes_sent;
+  uint16_t reserved;
+} spi_netdiag_udp_send_res_t;
+
 #if !defined(__cplusplus) && defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 _Static_assert(sizeof(spi_ethernet_start_t) == 11, "spi_ethernet_start_t size");
 _Static_assert(sizeof(spi_ethernet_status_t) == 76, "spi_ethernet_status_t size");
@@ -1636,6 +1655,12 @@ _Static_assert(sizeof(spi_netdiag_job_req_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STAT
 _Static_assert(sizeof(spi_netdiag_status_t) == 116, "spi_netdiag_status_t size");
 _Static_assert(sizeof(spi_netdiag_status_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE),
                "spi_netdiag_status_t exceeds SPI response payload");
+_Static_assert(sizeof(spi_netdiag_udp_send_req_t) == 10, "spi_netdiag_udp_send_req_t size");
+_Static_assert(sizeof(spi_netdiag_udp_send_req_t) + SPI_NETDIAG_UDP_MAX_PAYLOAD <= SPI_MAX_PAYLOAD,
+               "spi_netdiag_udp_send_req_t + max payload exceeds SPI payload");
+_Static_assert(sizeof(spi_netdiag_udp_send_res_t) == 8, "spi_netdiag_udp_send_res_t size");
+_Static_assert(sizeof(spi_netdiag_udp_send_res_t) <= (SPI_MAX_PAYLOAD - SPI_RESP_STATUS_SIZE),
+               "spi_netdiag_udp_send_res_t exceeds SPI response payload");
 #endif
 
 #ifdef __cplusplus

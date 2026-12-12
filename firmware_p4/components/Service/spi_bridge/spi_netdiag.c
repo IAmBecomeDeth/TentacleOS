@@ -30,6 +30,7 @@
 #define SPI_NETDIAG_PMTU_MAX_STEPS 16u
 #define SPI_NETDIAG_PING_MAX_SIZE  1472u
 #define SPI_NETDIAG_US_PER_MS      INT64_C(1000)
+#define SPI_NETDIAG_BCAST_IP_BE    UINT32_C(0xFFFFFFFF)
 
 static const char *TAG = "SPI_NETDIAG";
 
@@ -68,6 +69,63 @@ esp_err_t spi_netdiag_get_if_info(uint8_t if_id, spi_netdiag_if_info_t *out_info
   if (hdr.length != sizeof(*out_info)) {
     memset(out_info, 0, sizeof(*out_info));
     return ESP_ERR_INVALID_RESPONSE;
+  }
+  return ESP_OK;
+}
+
+esp_err_t spi_netdiag_udp_send(uint8_t if_id,
+                               uint32_t dst_ip_be,
+                               uint16_t dst_port,
+                               const void *data,
+                               size_t len,
+                               uint32_t flags,
+                               spi_netdiag_udp_send_res_t *out_res) {
+  if (out_res != NULL) {
+    memset(out_res, 0, sizeof(*out_res));
+  }
+  if (if_id >= SPI_NETDIAG_IF_COUNT || (flags & ~SPI_NETDIAG_UDP_FLAG_BROADCAST) != 0 ||
+      dst_port == 0 || dst_ip_be == 0 || data == NULL || len == 0 ||
+      len > SPI_NETDIAG_UDP_MAX_PAYLOAD) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (dst_ip_be == SPI_NETDIAG_BCAST_IP_BE && (flags & SPI_NETDIAG_UDP_FLAG_BROADCAST) == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  spi_netdiag_udp_send_req_t req = {
+      .if_id = if_id,
+      .flags = (uint8_t)flags,
+      .dst_port = dst_port,
+      .dst_ip = dst_ip_be,
+      .payload_len = (uint16_t)len,
+  };
+  uint8_t frame_buf[sizeof(spi_netdiag_udp_send_req_t) + SPI_NETDIAG_UDP_MAX_PAYLOAD] = {0};
+  memcpy(frame_buf, &req, sizeof(req));
+  memcpy(frame_buf + sizeof(req), data, len);
+
+  spi_header_t hdr = {0};
+  spi_netdiag_udp_send_res_t res = {0};
+  esp_err_t ret = spi_bridge_send_command(SPI_ID_NETDIAG_UDP_SEND,
+                                          frame_buf,
+                                          (uint8_t)(sizeof(req) + len),
+                                          &hdr,
+                                          (uint8_t *)&res,
+                                          sizeof(res),
+                                          spi_bridge_get_timeout(SPI_ID_NETDIAG_UDP_SEND));
+  if (ret != ESP_OK) {
+    if (out_res != NULL && hdr.length == sizeof(res)) {
+      *out_res = res;
+    }
+    return ret;
+  }
+  if (hdr.length != sizeof(res)) {
+    return ESP_ERR_INVALID_RESPONSE;
+  }
+  if (out_res != NULL) {
+    *out_res = res;
+  }
+  if (res.errno_val != 0 || res.bytes_sent != (uint16_t)len) {
+    return ESP_FAIL;
   }
   return ESP_OK;
 }

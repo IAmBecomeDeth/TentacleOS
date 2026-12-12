@@ -42,7 +42,7 @@ def run_sdk_else_header_test(work: Path):
 #include <stdio.h>
 
 _Static_assert(TOS_ABI_VERSION_MAJOR == 1, "ABI major must remain 1");
-_Static_assert(TOS_ABI_VERSION_MINOR == 29, "ABI minor must be 29");
+_Static_assert(TOS_ABI_VERSION_MINOR >= 29, "ABI minor must be at least 29");
 _Static_assert(TOS_CAP_NET_DIAG == (1u << 10), "TOS_CAP_NET_DIAG bit");
 _Static_assert(offsetof(tos_api_t, abi_major) == 0, "abi_major offset");
 _Static_assert(offsetof(tos_api_t, usb_host) == offsetof(tos_api_t, sdr) + sizeof(void *),

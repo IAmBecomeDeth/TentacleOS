@@ -245,6 +245,7 @@ call re-checks the grant. An ungranted call returns an error, it does not crash.
 | `0x100` | `header-spi/gpio` | reserved external header SPI and control pins |
 | `0x200` | `usb-host` | generic USB devices, class/vendor control and data transfers |
 | `0x400` | `net-diag` | network diagnostics over Wi-Fi/USB Ethernet and USB Ethernet client lifecycle |
+| `0x800` | `net` | network interface status, Ethernet client mode, and UDP datagram send (ABI 1.30+) |
 
 Pass the OR of the bits your app uses as `--caps` when packing (§6). Request the
 minimum: the consent prompt shows exactly what you ask for.

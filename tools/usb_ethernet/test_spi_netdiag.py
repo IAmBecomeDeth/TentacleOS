@@ -27,14 +27,36 @@ sys.path.insert(0, str(ROOT / "tools/nfc_api"))
 from test_emu_tx import extract
 
 BRIDGE_DIR = ROOT / "firmware_p4/components/Service/spi_bridge"
+C5_BRIDGE_DIR = ROOT / "firmware_c5/components/Service/spi_bridge"
 bridge_src = (BRIDGE_DIR / "spi_bridge.c").read_text()
+c5_bridge_src = (C5_BRIDGE_DIR / "spi_bridge.c").read_text()
 timeout_fn = extract(bridge_src, "uint32_t spi_bridge_get_timeout(spi_id_t id) {")
+
+helpers_snip = bridge_src[
+    bridge_src.index("// All transport state") : bridge_src.index("typedef struct {\n  spi_id_t id;")
+]
+classifier_snip = c5_bridge_src[
+    c5_bridge_src.index("typedef enum {\n  SPI_TRANSPORT_DROP") : c5_bridge_src.index(
+        "static void bridge_task(void *pvParameters) {"
+    )
+]
+diag_snip = bridge_src[
+    bridge_src.index("typedef struct {\n  uint32_t serial") : bridge_src.index(
+        "typedef struct {\n  unsigned headers"
+    )
+]
+receiver_snip = bridge_src[
+    bridge_src.rindex("static esp_err_t recv_frame(uint8_t *tx_buf,") : bridge_src.index(
+        "void spi_bridge_register_stream_cb("
+    )
+]
 
 # Ensure SPI_CAT_NETDIAG is never auto-retried by P4 transport.
 retry_block = bridge_src[
     bridge_src.index("s_can_retry_request =") : bridge_src.index("s_cached_request_size =")
 ]
 assert "SPI_CAT_NETDIAG" not in retry_block, "SPI_CAT_NETDIAG must not be in s_can_retry_request"
+assert "SPI_ID_NETDIAG_UDP_SEND" not in retry_block, "UDP send must not be retryable"
 
 headers = {
     "esp_err.h": r"""
@@ -71,10 +93,15 @@ __attribute__((format(printf, 2, 3))) static inline void mock_log_sink(const cha
     "esp_rom_crc.h": r"""
 #pragma once
 #include <stdint.h>
-static inline uint16_t esp_rom_crc16_le(uint16_t crc, const uint8_t *buf, uint32_t len) {
-  (void)buf;
-  (void)len;
-  return crc;
+static inline uint16_t esp_rom_crc16_le(uint16_t crc, const uint8_t *bytes, uint32_t length) {
+  crc = (uint16_t)~crc;
+  for (uint32_t i = 0; i < length; i++) {
+    crc ^= bytes[i];
+    for (unsigned bit = 0; bit < 8; bit++) {
+      crc = (uint16_t)((crc >> 1) ^ ((crc & 1) ? 0x8408 : 0));
+    }
+  }
+  return (uint16_t)~crc;
 }
 """,
     "esp_timer.h": r"""
@@ -143,6 +170,13 @@ typedef enum {
 static scenario_t s_scenario = SCENARIO_DONE;
 static spi_id_t s_active_cmd = 0;
 static uint32_t s_active_job = 0;
+static int s_udp_calls = 0;
+static spi_netdiag_udp_send_req_t s_last_udp_req = {0};
+static uint8_t s_last_udp_payload[SPI_NETDIAG_UDP_MAX_PAYLOAD] = {0};
+static int32_t s_udp_mock_errno = 0;
+static esp_err_t s_udp_mock_transport_ret = ESP_OK;
+static bool s_udp_override_bytes = false;
+static uint16_t s_udp_mock_bytes_sent = 0;
 
 int64_t mock_esp_timer_get_time(void) {
   return s_now_us;
@@ -248,6 +282,43 @@ esp_err_t spi_bridge_send_command(spi_id_t id,
     s_last_cancel_job = req.job_id;
     return ESP_OK;
   }
+  if (id == SPI_ID_NETDIAG_UDP_SEND) {
+    s_udp_calls++;
+    assert(len >= sizeof(spi_netdiag_udp_send_req_t));
+    memcpy(&s_last_udp_req, payload, sizeof(s_last_udp_req));
+    assert(s_last_udp_req.payload_len >= 1 &&
+           s_last_udp_req.payload_len <= SPI_NETDIAG_UDP_MAX_PAYLOAD);
+    assert(len == sizeof(spi_netdiag_udp_send_req_t) + s_last_udp_req.payload_len);
+    memcpy(s_last_udp_payload, payload + sizeof(spi_netdiag_udp_send_req_t),
+           s_last_udp_req.payload_len);
+    if (s_udp_mock_transport_ret != ESP_OK) {
+      if (s_scenario == SCENARIO_ERROR) {
+        spi_netdiag_udp_send_res_t res = {.errno_val = s_udp_mock_errno, .bytes_sent = 0};
+        memcpy(out_payload, &res, sizeof(res));
+        out_header->length = sizeof(res);
+      } else if (s_scenario == SCENARIO_BAD_LEN) {
+        out_header->length = 4;
+      } else {
+        out_header->length = 0;
+      }
+      return s_udp_mock_transport_ret;
+    }
+    if (s_scenario == SCENARIO_BAD_LEN) {
+      out_header->length = 2;
+      return ESP_OK;
+    }
+    spi_netdiag_udp_send_res_t res = {
+        .errno_val = s_udp_mock_errno,
+        .bytes_sent = s_udp_override_bytes
+                          ? s_udp_mock_bytes_sent
+                          : ((s_udp_mock_errno == 0) ? s_last_udp_req.payload_len : 0),
+        .reserved = 0,
+    };
+    assert(out_capacity >= sizeof(res));
+    memcpy(out_payload, &res, sizeof(res));
+    out_header->length = sizeof(res);
+    return ESP_OK;
+  }
   return ESP_ERR_NOT_SUPPORTED;
 }
 
@@ -259,6 +330,7 @@ int main(void) {
   assert(spi_bridge_get_timeout(SPI_ID_NETDIAG_PMTU_PROBE) == SPI_TIMEOUT_NETDIAG_MS);
   assert(spi_bridge_get_timeout(SPI_ID_NETDIAG_STATUS) == SPI_TIMEOUT_NETDIAG_MS);
   assert(spi_bridge_get_timeout(SPI_ID_NETDIAG_CANCEL) == SPI_TIMEOUT_NETDIAG_MS);
+  assert(spi_bridge_get_timeout(SPI_ID_NETDIAG_UDP_SEND) == SPI_TIMEOUT_NETDIAG_MS);
   assert(spi_bridge_get_timeout(SPI_ID_WIFI_SCAN) == SPI_TIMEOUT_WIFI_MS);
   assert(spi_bridge_get_timeout(SPI_ID_BT_INIT) == SPI_TIMEOUT_BLE_LIFECYCLE_MS);
   assert(spi_bridge_get_timeout(SPI_ID_SYSTEM_PING) == SPI_TIMEOUT_DEFAULT_MS);
@@ -342,7 +414,252 @@ int main(void) {
   assert(spi_netdiag_ping(&ping_req, NULL, NULL, &ping_res) == ESP_ERR_INVALID_RESPONSE);
   assert(s_cancel_calls == 3);
 
+  // Bounded UDP send validation and RPC forwarding
+  s_scenario = SCENARIO_DONE;
+  s_udp_calls = 0;
+  s_udp_mock_errno = 0;
+  s_udp_mock_transport_ret = ESP_OK;
+
+  uint8_t udp_buf[SPI_NETDIAG_UDP_MAX_PAYLOAD + 1];
+  for (size_t i = 0; i < sizeof(udp_buf); i++) {
+    udp_buf[i] = (uint8_t)(i & 0xFFu);
+  }
+  spi_netdiag_udp_send_res_t udp_res = {.errno_val = 99, .bytes_sent = 99, .reserved = 99};
+
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_COUNT, 0x0A000001u, 3520, udp_buf, 10, 0, &udp_res) ==
+         ESP_ERR_INVALID_ARG);
+  assert(udp_res.errno_val == 0 && udp_res.bytes_sent == 0);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x0A000001u, 3520, udp_buf, 10, 0x02u,
+                              &udp_res) == ESP_ERR_INVALID_ARG);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x0A000001u, 0, udp_buf, 10, 0, &udp_res) ==
+         ESP_ERR_INVALID_ARG);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0, 3520, udp_buf, 10, 0, &udp_res) ==
+         ESP_ERR_INVALID_ARG);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x0A000001u, 3520, NULL, 10, 0, &udp_res) ==
+         ESP_ERR_INVALID_ARG);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x0A000001u, 3520, udp_buf, 0, 0,
+                              &udp_res) == ESP_ERR_INVALID_ARG);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x0A000001u, 3520, udp_buf,
+                              SPI_NETDIAG_UDP_MAX_PAYLOAD + 1, 0, &udp_res) == ESP_ERR_INVALID_ARG);
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_USB_ETH, 0xFFFFFFFFu, 3520, udp_buf, 10, 0,
+                              &udp_res) == ESP_ERR_INVALID_ARG);
+  assert(s_udp_calls == 0);
+
+  // Valid 1-byte unicast over WIFI_STA
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x3704a8c0u, 3520, udp_buf, 1, 0,
+                              &udp_res) == ESP_OK);
+  assert(s_udp_calls == 1 && s_last_udp_req.if_id == SPI_NETDIAG_IF_WIFI_STA &&
+         s_last_udp_req.flags == 0 && s_last_udp_req.dst_port == 3520 &&
+         s_last_udp_req.dst_ip == 0x3704a8c0u && s_last_udp_req.payload_len == 1);
+  assert(udp_res.errno_val == 0 && udp_res.bytes_sent == 1);
+
+  // Valid 240-byte broadcast over USB_ETH
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_USB_ETH, 0xFFFFFFFFu, 3520, udp_buf,
+                              SPI_NETDIAG_UDP_MAX_PAYLOAD, SPI_NETDIAG_UDP_FLAG_BROADCAST,
+                              &udp_res) == ESP_OK);
+  assert(s_udp_calls == 2 && s_last_udp_req.if_id == SPI_NETDIAG_IF_USB_ETH &&
+         s_last_udp_req.flags == SPI_NETDIAG_UDP_FLAG_BROADCAST &&
+         s_last_udp_req.payload_len == SPI_NETDIAG_UDP_MAX_PAYLOAD);
+  assert(memcmp(s_last_udp_payload, udp_buf, SPI_NETDIAG_UDP_MAX_PAYLOAD) == 0);
+  assert(udp_res.bytes_sent == SPI_NETDIAG_UDP_MAX_PAYLOAD);
+
+  // Bad response length
+  s_scenario = SCENARIO_BAD_LEN;
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x3704a8c0u, 3520, udp_buf, 4, 0, NULL) ==
+         ESP_ERR_INVALID_RESPONSE);
+
+  // Non-zero C5 errno_val propagation
+  s_scenario = SCENARIO_DONE;
+  s_udp_mock_errno = 113;
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x3704a8c0u, 3520, udp_buf, 4, 0,
+                              &udp_res) == ESP_FAIL);
+  assert(udp_res.errno_val == 113 && udp_res.bytes_sent == 0);
+
+  // Transport error with response payload
+  s_scenario = SCENARIO_ERROR;
+  s_udp_mock_errno = 101;
+  s_udp_mock_transport_ret = ESP_FAIL;
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_USB_ETH, 0x3704a8c0u, 3520, udp_buf, 4, 0,
+                              &udp_res) == ESP_FAIL);
+  assert(udp_res.errno_val == 101);
+
+  // Partial bytes_sent with errno_val == 0 must fail and populate *out_res
+  s_scenario = SCENARIO_DONE;
+  s_udp_mock_errno = 0;
+  s_udp_mock_transport_ret = ESP_OK;
+  s_udp_override_bytes = true;
+  s_udp_mock_bytes_sent = 2;
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x3704a8c0u, 3520, udp_buf, 4, 0,
+                              &udp_res) == ESP_FAIL);
+  assert(udp_res.errno_val == 0 && udp_res.bytes_sent == 2);
+  s_udp_override_bytes = false;
+
+  // Non-zero errno_val with out_res == NULL must return ESP_FAIL
+  s_udp_mock_errno = 113;
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_WIFI_STA, 0x3704a8c0u, 3520, udp_buf, 4, 0, NULL) ==
+         ESP_FAIL);
+
+  // Transport error (ESP_ERR_TIMEOUT) with hdr.length != sizeof(res) must leave *out_res zeroed
+  s_scenario = SCENARIO_BAD_LEN;
+  s_udp_mock_errno = 0;
+  s_udp_mock_transport_ret = ESP_ERR_TIMEOUT;
+  udp_res.errno_val = 77;
+  udp_res.bytes_sent = 77;
+  assert(spi_netdiag_udp_send(SPI_NETDIAG_IF_USB_ETH, 0x3704a8c0u, 3520, udp_buf, 4, 0,
+                              &udp_res) == ESP_ERR_TIMEOUT);
+  assert(udp_res.errno_val == 0 && udp_res.bytes_sent == 0 && udp_res.reserved == 0);
+
   puts("PASS: spi_netdiag RPC wrappers, validation, timeouts, and abort cancellation verified");
+  return 0;
+}
+"""
+)
+
+transport_probe_c = (
+    r"""
+#include <assert.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "spi_protocol.h"
+
+#define EXT_RAM_BSS_ATTR
+#define DMA_ATTR
+#define ESP_OK                0
+#define ESP_FAIL              -1
+#define ESP_ERR_TIMEOUT       -2
+#define ESP_ERR_INVALID_STATE -3
+#define SPI_POLL_SLOW_MS              2
+#define SPI_POLL_FAST_TRIES           4
+#define SPI_POLL_FAST_US              150
+#define SPI_POLL_PREWAIT_US           400
+#define SPI_CACHED_REQUEST_RETRY_US   20000
+#define SPI_CACHED_REQUEST_RETRY_LIMIT 3
+#define SPI_BRIDGE_MODE_IRQ           1
+static int s_bridge_mode = 0; /* POLL mode */
+static unsigned last_wrong_id = 0;
+#define pdMS_TO_TICKS(x) (x)
+typedef int esp_err_t;
+static int64_t clock_us = 1000000;
+static uint64_t random_value = 100, peer_boot = 200, peer_master = 0;
+static uint32_t peer_seq = 0;
+static unsigned executions = 0, commands_sent = 0, syncs = 0;
+static size_t peer_cached_size = 0;
+static uint8_t peer_cache[SPI_TRANSPORT_STREAM_SIZE], peer_response[SPI_TRANSPORT_STREAM_SIZE];
+static bool pending = false, drop_request = false;
+static int64_t esp_timer_get_time(void) { return clock_us; }
+static void esp_fill_random(void *out, size_t n) {
+  assert(n == 8);
+  random_value++;
+  memcpy(out, &random_value, n);
+}
+static void vTaskDelay(uint32_t ms) { clock_us += (int64_t)ms * 1000; }
+static esp_err_t spi_bridge_phy_transmit(const uint8_t *tx, uint8_t *rx, size_t n);
+static void esp_rom_delay_us(unsigned us) { clock_us += us; }
+static esp_err_t spi_bridge_phy_wait_irq(uint32_t ms) { (void)ms; return ESP_FAIL; }
+static bool muse_response_realign(uint8_t *p, size_t n, uint16_t cmd) {
+  (void)p; (void)n; (void)cmd; return false;
+}
+"""
+    + classifier_snip
+    + helpers_snip
+    + diag_snip
+    + """
+static uint32_t s_rx_serial = 0, s_rx_success = 0;
+static void log_rx_failure(const rx_diag_t *d, uint16_t cmd, esp_err_t error) {
+  (void)cmd; (void)error;
+  last_wrong_id = d->wrong_id;
+}
+"""
+    + receiver_snip
+    + r"""
+static esp_err_t spi_bridge_phy_transmit(const uint8_t *tx, uint8_t *rx, size_t n) {
+  clock_us += 100;
+  if (rx) memset(rx, 0, n);
+  if (pending) {
+    if (rx) {
+      size_t count = SPI_TRANSPORT_HEADER_SIZE + peer_cached_size;
+      memcpy(rx, peer_response, count < n ? count : n);
+    }
+    pending = false;
+    return ESP_OK;
+  }
+  if (n != SPI_TRANSPORT_FRAME_SIZE && n != SPI_TRANSPORT_STREAM_SIZE) return ESP_OK;
+  spi_transport_header_t request;
+  spi_transport_action_t action = transport_classify(
+      tx, n, peer_master, peer_boot, peer_seq, peer_cache, peer_cached_size, &request);
+  if (action == SPI_TRANSPORT_DROP) return ESP_OK;
+  if (action == SPI_TRANSPORT_CACHED) { pending = true; return ESP_OK; }
+  if (action == SPI_TRANSPORT_EXECUTE) {
+    commands_sent++;
+    if (drop_request) {
+      drop_request = false;
+      return ESP_OK;
+    }
+    executions++;
+  } else {
+    peer_master = request.master_session;
+    syncs++;
+  }
+  peer_seq = request.sequence;
+  memcpy(peer_cache, tx, request.frame_size + SPI_TRANSPORT_HEADER_SIZE);
+  peer_cached_size = SPI_FRAME_SIZE;
+  memset(peer_response, 0, sizeof(peer_response));
+  memcpy(peer_response + SPI_TRANSPORT_HEADER_SIZE, tx + SPI_TRANSPORT_HEADER_SIZE, SPI_FRAME_SIZE);
+  spi_header_t *reply = (spi_header_t *)(peer_response + SPI_TRANSPORT_HEADER_SIZE);
+  reply->type = SPI_TYPE_RESP;
+  reply->length = 1;
+  peer_response[SPI_TRANSPORT_HEADER_SIZE + sizeof(*reply)] = SPI_STATUS_OK;
+  spi_frame_seal(reply, 1);
+  spi_transport_seal(peer_response, (uint16_t)peer_cached_size, SPI_TRANSPORT_RESPONSE,
+                     peer_master, peer_boot, peer_seq);
+  pending = true;
+  return ESP_OK;
+}
+
+static void make_cmd_frame(uint8_t *frame, spi_id_t id) {
+  memset(frame, 0, SPI_FRAME_SIZE);
+  spi_header_t *h = (spi_header_t *)frame;
+  h->sync = SPI_SYNC_BYTE;
+  h->type = SPI_TYPE_CMD;
+  h->category = SPI_CMD_CAT(id);
+  h->op = SPI_CMD_OP(id);
+  spi_frame_seal(h, 0);
+}
+
+int main(void) {
+  uint8_t frame[SPI_FRAME_SIZE], tx_buf[SPI_FRAME_SIZE], rx_buf[SPI_FRAME_SIZE];
+
+  /* 1. Dropped SPI_ID_NETDIAG_UDP_SEND must NOT retransmit (s_can_retry_request == false) */
+  make_cmd_frame(frame, SPI_ID_NETDIAG_UDP_SEND);
+  drop_request = true;
+  assert(transport_send_frame(frame, SPI_FRAME_SIZE, clock_us + 100000) == ESP_OK);
+  assert(s_can_retry_request == false);
+  assert(commands_sent == 1 && executions == 0);
+  assert(recv_frame(tx_buf, rx_buf, SPI_FRAME_SIZE, SPI_ID_NETDIAG_UDP_SEND, true,
+                    clock_us + 100000) == ESP_ERR_TIMEOUT);
+  assert(commands_sent == 1 && executions == 0);
+
+  /* 2. Non-dropped SPI_ID_NETDIAG_UDP_SEND succeeds once (via transport_send wrapper) */
+  assert(transport_send(frame, clock_us + 100000) == ESP_OK);
+  assert(s_can_retry_request == false);
+  assert(recv_frame(tx_buf, rx_buf, SPI_FRAME_SIZE, SPI_ID_NETDIAG_UDP_SEND, true,
+                    clock_us + 100000) == ESP_OK);
+  assert(commands_sent == 2 && executions == 1);
+
+  /* 3. Contrast with retryable SPI_ID_HOST_TX: dropped request is retried via s_cached_request */
+  make_cmd_frame(frame, SPI_ID_HOST_TX);
+  drop_request = true;
+  assert(transport_send_frame(frame, SPI_FRAME_SIZE, clock_us + 100000) == ESP_OK);
+  assert(s_can_retry_request == true);
+  assert(recv_frame(tx_buf, rx_buf, SPI_FRAME_SIZE, SPI_ID_HOST_TX, true,
+                    clock_us + 100000) == ESP_OK);
+  assert(commands_sent == 4 && executions == 2);
+
+  puts("PASS: SPI_ID_NETDIAG_UDP_SEND non-retryability empirically verified");
   return 0;
 }
 """
@@ -354,6 +671,7 @@ with tempfile.TemporaryDirectory(prefix="spi-netdiag-") as tmp:
   for name, content in headers.items():
     (p / name).write_text(content)
   (p / "test.c").write_text(test_c)
+  (p / "transport_probe.c").write_text(transport_probe_c)
   cc = shlex.split(os.environ.get("CC", "cc"))
   subprocess.run(
       [
@@ -376,3 +694,24 @@ with tempfile.TemporaryDirectory(prefix="spi-netdiag-") as tmp:
       check=True,
   )
   subprocess.run([str(p / "test")], check=True, timeout=15)
+  subprocess.run(
+      [
+          *cc,
+          "-std=c11",
+          "-Wall",
+          "-Wextra",
+          "-Werror",
+          "-Wno-sign-compare",
+          "-fsanitize=address,undefined",
+          "-fno-sanitize-recover=all",
+          "-I",
+          str(p),
+          "-I",
+          str(BRIDGE_DIR / "include"),
+          str(p / "transport_probe.c"),
+          "-o",
+          str(p / "transport_probe"),
+      ],
+      check=True,
+  )
+  subprocess.run([str(p / "transport_probe")], check=True, timeout=15)

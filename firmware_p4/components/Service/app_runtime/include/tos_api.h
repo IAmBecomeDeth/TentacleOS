@@ -63,6 +63,7 @@ typedef int esp_err_t;
 #endif
 
 #define TOS_ABI_VERSION_MAJOR 1
+// 1.30 = bounded UDP datagram send & interface status over Wi-Fi STA / USB Ethernet (TOS_CAP_NET).
 // 1.29 = network diagnostics (api->netdiag) & bounded /sdcard/apps_data writes.
 // 1.21 = owned windowed Sub-GHz RX/spectrum sessions and teardown.
 // 1.15 = bounded Sub-GHz spectrum sweep.
@@ -75,7 +76,7 @@ typedef int esp_err_t;
 // 1.8 = read-only fs subsystem. NOTE: 1.7 was briefly a (removed) IMU subsystem in
 // dev; fs took a fresh minor so a firmware built during the IMU era rejects an
 // fs app at the load gate instead of mismatching its api->fs pointer.
-#define TOS_ABI_VERSION_MINOR 29
+#define TOS_ABI_VERSION_MINOR 30
 // 1.26 = generic USB host sessions and asynchronous transfers.
 // 1.25 = USB SDR spectrum sessions, image refresh and theme colors.
 // 1.24 = reserved external header SPI/GPIO sessions.
@@ -105,6 +106,7 @@ typedef enum {
   TOS_CAP_HOSTLINK = 1u << 6,  // register companion (host_link) commands
   TOS_CAP_USB_HOST = 1u << 9,  // raw USB host devices and class/vendor requests
   TOS_CAP_NET_DIAG = 1u << 10, // network diagnostics and USB Ethernet client
+  TOS_CAP_NET = 1u << 11,      // network interface info, Ethernet client mode, UDP datagram send
   TOS_CAP_HEADER = 1u << 8,    // raw external header SPI/GPIO access
   TOS_CAP_CONSOLE = 1u << 7,   // register console commands
 } tos_cap_t;
@@ -610,6 +612,34 @@ typedef struct {
   esp_err_t (*diagnostics)(uint32_t session, char *out_stage, uint32_t capacity); ///< ABI 1.28
 } tos_sdr_api_t;
 
+#define TOS_NET_UDP_MAX_PAYLOAD 240u
+#define TOS_NET_UDP_F_BROADCAST 0x01u
+
+typedef enum {
+  TOS_NET_IF_WIFI_STA = 0,
+  TOS_NET_IF_USB_ETH = 1,
+} tos_net_if_t;
+
+typedef struct {
+  bool link_up;
+  bool ready;
+  uint32_t ip;      ///< IPv4 address in network byte order
+  uint32_t netmask; ///< IPv4 netmask in network byte order
+  uint32_t gw;      ///< IPv4 gateway in network byte order
+} tos_net_if_info_t;
+
+typedef struct {
+  esp_err_t (*get_if_info)(uint8_t if_id, tos_net_if_info_t *out_info);
+  esp_err_t (*udp_send)(uint8_t if_id,
+                        uint32_t dst_ip_be,
+                        uint16_t dst_port,
+                        const void *data,
+                        size_t len,
+                        uint32_t flags);
+  esp_err_t (*eth_client_start)(void);
+  esp_err_t (*eth_client_stop)(void);
+} tos_net_api_t;
+
 typedef struct tos_api {
   uint32_t abi_major;
   uint32_t abi_minor;
@@ -652,6 +682,7 @@ typedef struct tos_api {
   const tos_sdr_api_t *sdr;           ///< USB RTL-SDR, ABI 1.25, radio-rx capability
   const tos_usb_host_api_t *usb_host; ///< Generic USB host, ABI 1.26.
   const tos_netdiag_api_t *netdiag;   ///< Network diagnostics, ABI 1.29+; TOS_CAP_NET_DIAG
+  const tos_net_api_t *net;           ///< Network UDP/interface API, ABI 1.30+; TOS_CAP_NET
 } tos_api_t;
 
 /** @brief The shared, const host API table handed to every app at entry. */
